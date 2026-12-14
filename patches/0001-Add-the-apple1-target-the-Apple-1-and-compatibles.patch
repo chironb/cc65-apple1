@@ -1,0 +1,81 @@
+From d011203e9cb86d3a7ce66d3f764f4b98bdd28d5d Mon Sep 17 00:00:00 2001
+From: Chiron Bramberger <chiron@bramberger.com>
+Date: Mon, 14 Dec 2026 00:17:15 -0500
+Subject: [PATCH 1/5] Add the apple1 target: the Apple-1 and compatibles
+
+The Apple-1 with its Woz Monitor, and compatible machines such as the
+Replica 1. The target defines __APPLE1__ and uses plain ASCII.
+
+Co-authored-by: Claude <noreply@anthropic.com>
+---
+ src/ca65/main.c     | 4 ++++
+ src/cc65/main.c     | 4 ++++
+ src/common/target.c | 2 ++
+ src/common/target.h | 1 +
+ 4 files changed, 11 insertions(+)
+
+diff --git a/src/ca65/main.c b/src/ca65/main.c
+index 176dab2..fcf01e0 100644
+--- a/src/ca65/main.c
++++ b/src/ca65/main.c
+@@ -316,6 +316,10 @@ static void SetSys (const char* Sys)
+             NewSymbol ("__BBC__", 1);
+             break;
+ 
++        case TGT_APPLE1:
++            NewSymbol ("__APPLE1__", 1);
++            break;
++
+         case TGT_APPLE2:
+             NewSymbol ("__APPLE2__", 1);
+             break;
+diff --git a/src/cc65/main.c b/src/cc65/main.c
+index 181745c..ecf2267 100644
+--- a/src/cc65/main.c
++++ b/src/cc65/main.c
+@@ -226,6 +226,10 @@ static void SetSys (const char* Sys)
+             DefineNumericMacro ("__BBC__", 1);
+             break;
+ 
++        case TGT_APPLE1:
++            DefineNumericMacro ("__APPLE1__", 1);
++            break;
++
+         case TGT_APPLE2:
+             DefineNumericMacro ("__APPLE2__", 1);
+             break;
+diff --git a/src/common/target.c b/src/common/target.c
+index cd2f6ff..700c2b8 100644
+--- a/src/common/target.c
++++ b/src/common/target.c
+@@ -164,6 +164,7 @@ struct TargetEntry {
+ static const TargetEntry TargetMap[] = {
+ /* BEGIN SORTED.SH */
+     {   "agat",         TGT_AGAT         },
++    {   "apple1",       TGT_APPLE1       },
+     {   "apple2",       TGT_APPLE2       },
+     {   "apple2enh",    TGT_APPLE2ENH    },
+     {   "apple3",       TGT_APPLE3       },
+@@ -259,6 +260,7 @@ static const TargetProperties PropertyTable[TGT_COUNT] = {
+     { "geos-c-prn",     CPU_6502,       BINFMT_BINARY,      CTNone  },
+     { "geos-c-in",      CPU_6502,       BINFMT_BINARY,      CTNone  },
+     { "geos-c-in128",   CPU_6502,       BINFMT_BINARY,      CTNone  },
++    { "apple1",         CPU_6502,       BINFMT_BINARY,      CTNone  },
+ };
+ 
+ /* Target system */
+diff --git a/src/common/target.h b/src/common/target.h
+index db8ae06..4da3a4d 100644
+--- a/src/common/target.h
++++ b/src/common/target.h
+@@ -97,6 +97,7 @@ typedef enum {
+     TGT_GEOS_CBM_PRINTER,
+     TGT_GEOS_CBM_INPUT,
+     TGT_GEOS_CBM_INPUT128,
++    TGT_APPLE1,
+     TGT_COUNT                   /* Number of target systems */
+ } target_t;
+ 
+-- 
+2.43.0
+

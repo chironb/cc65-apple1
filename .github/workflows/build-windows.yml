@@ -1,0 +1,112 @@
+name: Build cc65 for Windows (apple1)
+
+# Builds upstream cc65 with cc65-apple1.patch applied and packages the
+# Windows tools (plus bin2woz.exe), all target libraries and the docs into one
+# zip, the same way cc65's own snapshot build does.
+#
+# - Pushing a tag that starts with "v" (for example v1.0) builds the zip and
+#   publishes it as a GitHub Release with that tag's name.
+# - "Run workflow" on the Actions tab builds the zip as a downloadable
+#   artifact only, without making a release.
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      cc65_ref:
+        description: 'cc65 commit, tag or branch to patch'
+        default: '02647328e9d19ca765c3b209f619b0320335f2f0'
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  # The cc65 commit the patch was made against, used for tag builds
+  CC65_REF: ${{ inputs.cc65_ref || '02647328e9d19ca765c3b209f619b0320335f2f0' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y linuxdoc-tools-info gcc-mingw-w64-x86-64 zip
+
+      - name: Check out this repository
+        uses: actions/checkout@v4
+        with:
+          path: patch
+
+      - name: Check out cc65
+        uses: actions/checkout@v4
+        with:
+          repository: cc65/cc65
+          ref: ${{ env.CC65_REF }}
+          path: cc65
+
+      - name: Apply the apple1 patch
+        working-directory: cc65
+        run: git apply ../patch/cc65-apple1.patch
+
+      - name: Build the tools, libraries and utilities
+        working-directory: cc65
+        run: |
+          make -j2 bin USER_CFLAGS=-Werror QUIET=1
+          make -j2 lib QUIET=1
+          make -j2 util USER_CFLAGS=-Werror QUIET=1
+
+      - name: Build the samples and target tests for apple1
+        working-directory: cc65
+        run: |
+          make -C samples SYS=apple1 QUIET=1
+          make -C targettest SYS=apple1 QUIET=1
+          make -C samples clean QUIET=1
+          make -C targettest clean QUIET=1
+
+      - name: Build the documents
+        working-directory: cc65
+        run: make -j2 doc QUIET=1
+
+      - name: Build and package the 64-bit Windows tools
+        working-directory: cc65
+        run: |
+          make -C src clean QUIET=1
+          make -j2 bin QUIET=1 USER_CFLAGS=-Werror CROSS_COMPILE=x86_64-w64-mingw32-
+          make -C util/apple1 clean QUIET=1
+          make -C util/apple1 QUIET=1 USER_CFLAGS=-Werror CROSS_COMPILE=x86_64-w64-mingw32-
+          cp util/apple1/bin2woz.exe bin/
+          make zip
+          mv cc65.zip ../cc65-apple1-win64.zip
+
+      - name: Upload the zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: cc65-apple1-win64
+          path: cc65-apple1-win64.zip
+
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: cc65 apple1 ${{ github.ref_name }}
+          body: |
+            cc65 with the `apple1` target for the Apple-1 and compatibles such as the Replica 1.
+
+            **cc65-apple1-win64.zip** holds the 64-bit Windows tools (`bin\cl65.exe` and the rest, plus `bin\bin2woz.exe`), all target libraries and the HTML docs. Unzip it anywhere, then build a program and turn it into Woz Monitor input:
+
+            ```
+            bin\cl65 -t apple1 -O hello.c -o hello.bin
+            bin\bin2woz -r hello.bin hello.txt
+            ```
+
+            Send or paste `hello.txt` into the Woz Monitor; it loads the program at $0280 and starts it.
+
+            Built from cc65 commit `${{ env.CC65_REF }}` with `cc65-apple1.patch` applied. See the README for details.
+          files: |
+            cc65-apple1-win64.zip
+            patch/cc65-apple1.patch

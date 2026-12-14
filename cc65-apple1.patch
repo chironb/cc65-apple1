@@ -1,0 +1,1255 @@
+diff --git a/.gitignore b/.gitignore
+index 9112484..3c8d2ec 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -7,6 +7,7 @@
+ /testwrk/
+ /wrk/
+ /cc65.zip
++/util/apple1/*.exe
+ /util/atari/*.exe
+ /util/gamate/*.exe
+ 
+diff --git a/README.md b/README.md
+index cda470b..f7868e4 100644
+--- a/README.md
++++ b/README.md
+@@ -9,7 +9,8 @@ the [cc65 web site](https://cc65.github.io):
+ 
+ | Company / People        | Machine / Environment               |
+ |-------------------------|-------------------------------------|
+-| Apple                   | Apple II                            |
++| Apple                   | Apple-1                             |
++|                         | Apple II                            |
+ |                         | Apple IIe enhanced                  |
+ |                         | Apple III                           |
+ | Atari                   | Atari 400/800                       |
+diff --git a/asminc/apple1.inc b/asminc/apple1.inc
+new file mode 100644
+index 0000000..8baf2ee
+--- /dev/null
++++ b/asminc/apple1.inc
+@@ -0,0 +1,35 @@
++;
++; Apple-1 definitions
++;
++
++; ---------------------------------------------------------------------------
++; Zero page and RAM used by the Woz Monitor
++
++XAML            := $24          ; Last "opened" location (also the RUN address)
++MODE            := $2B          ; Monitor mode
++IN              := $0200        ; Monitor input buffer, $0200 - $027F
++
++; ---------------------------------------------------------------------------
++; I/O: 6820 PIA
++
++KBD             := $D010        ; Keyboard data; bit 7 is always set
++KBDCR           := $D011        ; Keyboard control; bit 7 set: key ready
++DSP             := $D012        ; Display data; bit 7 set: display busy
++DSPCR           := $D013        ; Display control
++
++; ---------------------------------------------------------------------------
++; Woz Monitor entry points
++
++RESET           := $FF00        ; Cold start of the monitor
++ESCAPE          := $FF1A        ; Print "\" and a new line, wait for a command
++GETLINE         := $FF1F        ; Start a new line, wait for a command
++PRBYTE          := $FFDC        ; Print A as two hex digits
++PRHEX           := $FFE5        ; Print the low nibble of A as a hex digit
++ECHO            := $FFEF        ; Print the character in A
++
++; ---------------------------------------------------------------------------
++; Character codes
++
++KEY_CR          = $0D           ; RETURN
++KEY_ESC         = $1B           ; ESC, cancels a line
++KEY_RUBOUT      = $5F           ; "_", the monitor's rubout key
+diff --git a/cfg/apple1.cfg b/cfg/apple1.cfg
+new file mode 100644
+index 0000000..de8edf3
+--- /dev/null
++++ b/cfg/apple1.cfg
+@@ -0,0 +1,39 @@
++# Linker configuration for the Apple-1.
++#
++# Programs load at $0280, just above the Woz Monitor's input buffer, and are
++# started from the monitor with 280R. The default is the 4K machine; for more
++# RAM from $0000 up, link with -D __HIMEM__=..., for example
++# -D __HIMEM__=0x2000 for 8K or -D __HIMEM__=0x8000 for a 32K Replica 1.
++
++FEATURES {
++    STARTADDRESS: default = $0280;
++}
++SYMBOLS {
++    __STACKSIZE__: type = weak, value = $0100; # 256 byte stack
++    __HIMEM__:     type = weak, value = $1000; # 4K RAM
++}
++MEMORY {
++    # The Woz Monitor uses $24 - $2B and the IRQ/BRK vector points to $0000
++    ZP:   file = "", define = yes, start = $0002, size = $001A;
++    MAIN: file = %O, define = yes, start = %S,    size = __HIMEM__ - __STACKSIZE__ - %S;
++}
++SEGMENTS {
++    ZEROPAGE: load = ZP,   type = zp;
++    STARTUP:  load = MAIN, type = ro;
++    LOWCODE:  load = MAIN, type = ro,  optional = yes;
++    ONCE:     load = MAIN, type = ro,  optional = yes;
++    CODE:     load = MAIN, type = ro;
++    RODATA:   load = MAIN, type = ro;
++    DATA:     load = MAIN, type = rw;
++    BSS:      load = MAIN, type = bss, define = yes;
++}
++FEATURES {
++    CONDES: type    = constructor,
++            label   = __CONSTRUCTOR_TABLE__,
++            count   = __CONSTRUCTOR_COUNT__,
++            segment = ONCE;
++    CONDES: type    = destructor,
++            label   = __DESTRUCTOR_TABLE__,
++            count   = __DESTRUCTOR_COUNT__,
++            segment = RODATA;
++}
+diff --git a/doc/apple1.sgml b/doc/apple1.sgml
+new file mode 100644
+index 0000000..9c596e9
+--- /dev/null
++++ b/doc/apple1.sgml
+@@ -0,0 +1,186 @@
++<!doctype linuxdoc system>
++
++<article>
++<title>Apple-1 specific information for cc65
++<author>
++<url url="mailto:chiron@bramberger.com" name="Chiron Bramberger">
++
++<abstract>
++An overview over the Apple-1 runtime system as it is implemented for the cc65 C
++compiler.
++</abstract>
++
++<!-- Table of contents -->
++<toc>
++
++<!-- Begin the document -->
++
++<sect>Overview<p>
++
++This file contains an overview of the Apple-1 runtime system as it comes with
++the cc65 C compiler. It describes the memory layout, Apple-1 specific header
++files, and any pitfalls specific to that platform.
++
++The target is the Apple-1 with its Woz Monitor ROM, and compatible machines
++such as the Replica 1. The runtime uses only the monitor's routines and the
++6820 PIA that connects the keyboard and the display, so it works on any of
++them.
++
++Please note that Apple-1 specific functions are just mentioned here, they are
++described in detail in the separate <url url="funcref.html" name="function
++reference">. Even functions marked as "platform dependent" may be available on
++more than one platform. Please see the function reference for more
++information.
++
++
++
++<sect>Binary format<p>
++
++The standard binary output format generated by the linker for the Apple-1
++target is a plain machine language program without any header. It is loaded
++at &dollar;0280 and started from the Woz Monitor with <tt/280R/.
++
++The Woz Monitor loads programs that are typed in, or sent over a serial
++interface, as lines of hex bytes such as <tt/0280: A2 FF 9A D8/. The
++<tt/bin2woz/ utility in <tt>util/apple1</tt> converts a binary into that form:
++
++<tscreen><verb>
++    cl65 -t apple1 -O hello.c -o hello.bin
++    bin2woz -r hello.bin hello.txt
++</verb></tscreen>
++
++The <tt/-r/ option adds the <tt/280R/ command that starts the program after
++it is loaded. <tt/-a/ sets another load address, in hex.
++
++
++
++<sect>Memory layout<p>
++
++The default linker configuration is for the 4K machine. Programs use the RAM
++from &dollar;0280 to &dollar;0FFF, minus the C stack. The Woz Monitor keeps
++its input buffer at &dollar;0200 - &dollar;027F and its variables at
++&dollar;24 - &dollar;2B.
++
++The linker config takes the top of RAM from the symbol <tt/__HIMEM__/. For a
++machine with more RAM from &dollar;0000 up, link with
++<tt/-D __HIMEM__=0x2000/ for 8K, or <tt/-D __HIMEM__=0x8000/ for the 32K of a
++Replica 1. If a program and its stack don't fit, the linker reports an
++overflow.
++
++Special locations:
++
++<descrip>
++  <tag/Stack/
++  The C runtime stack starts at the top of RAM and grows downwards. Its
++  default size is 256 bytes; it can be changed with
++  <tt/-D __STACKSIZE__=.../ when linking.
++
++  <tag/Heap/
++  The C heap is located at the end of the program and grows towards the C
++  runtime stack.
++
++  <tag/Zero page/
++  The runtime uses &dollar;02 - &dollar;1B. &dollar;00 and &dollar;01 are left
++  free for a jump instruction, because the IRQ/BRK vector of the Woz Monitor
++  points to &dollar;0000.
++
++</descrip><p>
++
++
++
++<sect>Platform specific header files<p>
++
++Programs containing Apple-1 specific code may use the <tt/apple1.h/ header
++file. It defines the registers of the PIA (<tt/KBD/, <tt/KBDCR/,
++<tt/DSP/ and <tt/DSPCR/) and the codes of the RETURN, ESC and rubout keys.
++
++
++
++<sect>Console I/O<p>
++
++The Apple-1 display shows 24 lines of 40 characters, and only the 64 upper
++case letters, digits and punctuation characters of its character generator.
++It acts only on the carriage return, which starts a new line; it ignores all
++other control codes, and it can't position the cursor or clear the screen.
++So the runtime does this:
++
++<itemize>
++<item>Output goes through the Woz Monitor's ECHO routine. <tt/'\n'/ starts a
++      new line, <tt/'\r'/ is ignored (so <tt/"\r\n"/ also gives one new line),
++      and lower case letters are shown in upper case.
++
++<item>Input from <tt/stdin/ is read a line at a time, the same way the Woz
++      Monitor does it: the keys are shown as they are typed, <tt/_/ rubs out
++      the last character (and is shown, as the monitor does), ESC cancels the
++      line, and RETURN ends it. A line can be up to 126 characters long. It is
++      kept in the monitor's input buffer, so it needs no extra RAM. CTRL-D at
++      the start of a line is the end of the file.
++
++<item>Of the console functions in <tt/conio.h/, <tt/cgetc()/, <tt/kbhit()/,
++      <tt/cputc()/, <tt/cputs()/, <tt/cprintf()/ and <tt/screensize()/
++      are available. <tt/cgetc()/ doesn't show the key, and returns
++      <tt/CH_ENTER/ for RETURN.
++</itemize>
++
++The keyboard of the Apple-1 sends only upper case letters.
++
++
++
++<sect>Loadable drivers<p>
++
++There are no loadable drivers for the Apple-1.
++
++
++
++<sect>Limitations<p>
++
++<itemize>
++<item>There is no disk or tape I/O.
++
++<item>The functions that position the cursor or clear the screen, such as
++      <tt/gotoxy()/, <tt/clrscr()/ or <tt/cputsxy()/, are not available.
++
++<item>Command-line arguments are not supported; <tt/argc/ is 0.
++
++<item>The return code of the program is ignored.
++
++<item>4K is little room for a C program: one that uses <tt/printf()/ and
++      reads lines with <tt/fgets()/ takes about 3K. Prefer <tt/puts()/ and
++      <tt/cputs()/ over <tt/printf()/ where possible, and use the
++      <tt/__HIMEM__/ symbol when there is more RAM.
++</itemize>
++
++
++
++<sect>Other hints<p>
++
++<sect1>Returning to the monitor<p>
++
++When <tt/main()/ returns or <tt/exit()/ is called, the program goes back to
++the Woz Monitor, which shows its <tt/\/ prompt. The program can be started
++again with <tt/280R/.
++
++
++
++<sect>License<p>
++
++This software is provided "as-is", without any expressed or implied
++warranty.  In no event will the authors be held liable for any damages
++arising from the use of this software.
++
++Permission is granted to anyone to use this software for any purpose,
++including commercial applications, and to alter it and redistribute it
++freely, subject to the following restrictions:
++
++<enum>
++<item>  The origin of this software must not be misrepresented; you must not
++        claim that you wrote the original software. If you use this software
++        in a product, an acknowledgment in the product documentation would be
++        appreciated but is not required.
++<item>  Altered source versions must be plainly marked as such, and must not
++        be misrepresented as being the original software.
++<item>  This notice may not be removed or altered from any source
++        distribution.
++</enum>
++
++</article>
+diff --git a/doc/ca65.sgml b/doc/ca65.sgml
+index 85911f3..07a7eb6 100644
+--- a/doc/ca65.sgml
++++ b/doc/ca65.sgml
+@@ -5213,6 +5213,7 @@ compiler, depending on the target system selected:
+ 
+ <itemize>
+ <item><tt/__AGAT__/ - Target system is <tt/agat/
++<item><tt/__APPLE1__/ - Target system is <tt/apple1/
+ <item><tt/__APPLE2__/ - Target system is <tt/apple2/ or <tt/apple2enh/
+ <item><tt/__APPLE2ENH__/ - Target system is <tt/apple2enh/
+ <item><tt/__ATARI2600__/ - Target system is <tt/atari2600/
+diff --git a/doc/cc65.sgml b/doc/cc65.sgml
+index 8bbad32..f0a4150 100644
+--- a/doc/cc65.sgml
++++ b/doc/cc65.sgml
+@@ -634,6 +634,7 @@ Here is a description of all the command line options:
+   <itemize>
+   <item>none
+   <item>agat (a russian apple2 like computer)
++  <item>apple1
+   <item>apple2
+   <item>apple2enh
+   <item>apple3
+@@ -1151,6 +1152,10 @@ The compiler defines several macros at startup:
+ 
+   This macro is defined if the target is the Agat (-t agat).
+ 
++  <tag><tt>__APPLE1__</tt></tag>
++
++  This macro is defined if the target is the Apple-1 (-t apple1).
++
+   <tag><tt>__APPLE2__</tt></tag>
+ 
+   This macro is defined if the target is the Apple ][ (-t apple2) or the enhanced Apple //e (-t apple2enh).
+diff --git a/doc/index.sgml b/doc/index.sgml
+index 9ddbea2..cc611cc 100644
+--- a/doc/index.sgml
++++ b/doc/index.sgml
+@@ -115,6 +115,9 @@
+   <tag><htmlurl url="agat.html" name="agat.html"></tag>
+   Topics specific to the Agat machines.
+ 
++  <tag><htmlurl url="apple1.html" name="apple1.html"></tag>
++  Topics specific to the Apple-1.
++
+   <tag><htmlurl url="apple2.html" name="apple2.html"></tag>
+   Topics specific to the Apple&nbsp;&rsqb;&lsqb;.
+ 
+diff --git a/doc/ld65.sgml b/doc/ld65.sgml
+index 3426af4..a16ff24 100644
+--- a/doc/ld65.sgml
++++ b/doc/ld65.sgml
+@@ -167,6 +167,7 @@ Here is a description of all of the command-line options:
+   <itemize>
+   <item>none
+   <item>module
++  <item>apple1
+   <item>apple2
+   <item>apple2enh
+   <item>atari2600
+diff --git a/include/apple1.h b/include/apple1.h
+new file mode 100644
+index 0000000..d0f2cad
+--- /dev/null
++++ b/include/apple1.h
+@@ -0,0 +1,63 @@
++/*****************************************************************************/
++/*                                                                           */
++/*                                 apple1.h                                  */
++/*                                                                           */
++/*                     Apple-1 system-specific definitions                   */
++/*                                                                           */
++/*                                                                           */
++/*                                                                           */
++/*                                                                           */
++/* This software is provided "as-is", without any expressed or implied       */
++/* warranty.  In no event will the authors be held liable for any damages    */
++/* arising from the use of this software.                                    */
++/*                                                                           */
++/* Permission is granted to anyone to use this software for any purpose,     */
++/* including commercial applications, and to alter it and redistribute it    */
++/* freely, subject to the following restrictions:                            */
++/*                                                                           */
++/* 1. The origin of this software must not be misrepresented; you must not   */
++/*    claim that you wrote the original software. If you use this software   */
++/*    in a product, an acknowledgment in the product documentation would be  */
++/*    appreciated but is not required.                                       */
++/* 2. Altered source versions must be plainly marked as such, and must not   */
++/*    be misrepresented as being the original software.                      */
++/* 3. This notice may not be removed or altered from any source              */
++/*    distribution.                                                          */
++/*                                                                           */
++/*****************************************************************************/
++
++
++
++#ifndef _APPLE1_H
++#define _APPLE1_H
++
++
++
++/* Check for errors */
++#if !defined(__APPLE1__)
++#  error This module may only be used when compiling for the Apple-1!
++#endif
++
++
++
++/*****************************************************************************/
++/*                                   Data                                    */
++/*****************************************************************************/
++
++
++
++/* Characters codes */
++#define CH_ENTER        0x0D
++#define CH_ESC          0x1B
++#define CH_RUBOUT       0x5F    /* "_", the Woz Monitor's rubout key */
++
++/* The 6820 PIA that connects the keyboard and the display */
++#define KBD             (*(volatile unsigned char*) 0xD010)
++#define KBDCR           (*(volatile unsigned char*) 0xD011)
++#define DSP             (*(volatile unsigned char*) 0xD012)
++#define DSPCR           (*(volatile unsigned char*) 0xD013)
++
++
++
++/* End of apple1.h */
++#endif
+diff --git a/include/target.h b/include/target.h
+index bba59f3..55dbbe0 100644
+--- a/include/target.h
++++ b/include/target.h
+@@ -33,7 +33,9 @@
+ 
+ 
+ /* Include the correct target specific file */
+-#if   defined(__APPLE2ENH__)
++#if   defined(__APPLE1__)
++#  include <apple1.h>
++#elif defined(__APPLE2ENH__)
+ #  include <apple2enh.h>
+ #elif defined(__APPLE2__)
+ #  include <apple2.h>
+diff --git a/libsrc/Makefile b/libsrc/Makefile
+index 7c6f55f..c7d47a7 100644
+--- a/libsrc/Makefile
++++ b/libsrc/Makefile
+@@ -38,6 +38,7 @@ GEOS = geos-apple   \
+        geos-c-in128
+ 
+ TARGETS = agat         \
++          apple1       \
+           apple2       \
+           apple2enh    \
+           apple3       \
+diff --git a/libsrc/apple1/_scrsize.s b/libsrc/apple1/_scrsize.s
+new file mode 100644
+index 0000000..aa5d22e
+--- /dev/null
++++ b/libsrc/apple1/_scrsize.s
+@@ -0,0 +1,13 @@
++;
++; Screen size of the Apple-1 display: 40 columns, 24 lines
++;
++
++        .export         screensize
++
++.proc   screensize
++
++        ldx     #40
++        ldy     #24
++        rts
++
++.endproc
+diff --git a/libsrc/apple1/cgetc.s b/libsrc/apple1/cgetc.s
+new file mode 100644
+index 0000000..a42adb4
+--- /dev/null
++++ b/libsrc/apple1/cgetc.s
+@@ -0,0 +1,20 @@
++;
++; char cgetc (void);
++;
++; Waits for a key and returns it, without showing it.
++;
++
++        .export         _cgetc
++
++        .include        "apple1.inc"
++
++.proc   _cgetc
++
++:       lda     KBDCR           ; Key ready?
++        bpl     :-
++        lda     KBD
++        and     #$7F            ; Strip the always-set bit 7
++        ldx     #$00
++        rts
++
++.endproc
+diff --git a/libsrc/apple1/cputc.s b/libsrc/apple1/cputc.s
+new file mode 100644
+index 0000000..500c173
+--- /dev/null
++++ b/libsrc/apple1/cputc.s
+@@ -0,0 +1,34 @@
++;
++; void __fastcall__ cputc (char c);
++;
++; The Apple-1 display shows only upper case letters, digits and punctuation,
++; and acts only on CR, which starts a new line. So '\n' starts a new line,
++; '\r' is ignored, and lower case letters are shown in upper case.
++;
++; Important note: The implementation of cputs() relies on the cputc() function
++; not clobbering ptr1. Beware when rewriting or changing this function!
++;
++
++        .export         _cputc
++
++        .include        "apple1.inc"
++
++.proc   _cputc
++
++        cmp     #$0A            ; '\n'?
++        bne     notlf
++        lda     #KEY_CR         ; New line
++        jmp     ECHO
++
++notlf:  cmp     #$0D            ; '\r'?
++        beq     done            ; Ignore it, CR already starts a new line
++        cmp     #'a'
++        bcc     out
++        cmp     #'z'+1
++        bcs     out
++        and     #$DF            ; Make it upper case
++out:    jmp     ECHO            ; Print it, keeps X and Y
++
++done:   rts
++
++.endproc
+diff --git a/libsrc/apple1/cputs.s b/libsrc/apple1/cputs.s
+new file mode 100644
+index 0000000..df89a58
+--- /dev/null
++++ b/libsrc/apple1/cputs.s
+@@ -0,0 +1,27 @@
++;
++; void cputs (const char* s);
++;
++; Same as the common cputs(), but without cputsxy(): the Apple-1 display
++; can't position the cursor.
++;
++
++        .export         _cputs
++        .import         _cputc
++        .importzp       ptr1
++
++_cputs: sta     ptr1            ; Save s
++        stx     ptr1+1
++
++; Important note: The implementation below relies on the _cputc() function not
++; clobbering ptr1. This might not be the case when rewriting this function so
++; beware!
++
++L0:     ldy     #0
++        lda     (ptr1),y
++        beq     L9              ; Jump if done
++        jsr     _cputc          ; Output char
++        inc     ptr1            ; Bump low byte
++        bne     L0              ; Next char
++        inc     ptr1+1          ; Bump high byte
++        bne     L0
++L9:     rts
+diff --git a/libsrc/apple1/crt0.s b/libsrc/apple1/crt0.s
+new file mode 100644
+index 0000000..5f0e520
+--- /dev/null
++++ b/libsrc/apple1/crt0.s
+@@ -0,0 +1,54 @@
++;
++; Startup code for cc65 (Apple-1 version)
++;
++; Programs are started from the Woz Monitor with "280R" and return to it
++; when they exit.
++;
++
++        .export         _init, _exit
++        .export         __STARTUP__ : absolute = 1      ; Mark as startup
++
++        .import         callmain
++        .import         zerobss, initlib, donelib
++        .import         __MAIN_START__, __MAIN_SIZE__   ; Linker generated
++        .import         __STACKSIZE__                   ; Linker generated
++
++        .include        "zeropage.inc"
++        .include        "apple1.inc"
++
++; ------------------------------------------------------------------------
++; Place the startup code in a special segment
++
++.segment        "STARTUP"
++
++_init:  ldx     #$FF            ; Initialize stack pointer to $01FF
++        txs
++        cld                     ; Clear decimal mode
++
++; Set the C stack pointer to the top of RAM
++
++        lda     #<(__MAIN_START__ + __MAIN_SIZE__ + __STACKSIZE__)
++        ldx     #>(__MAIN_START__ + __MAIN_SIZE__ + __STACKSIZE__)
++        sta     c_sp
++        stx     c_sp+1
++
++; The monitor's "R" command has just printed the address and the byte there.
++; Start the program's output on a new line.
++
++        lda     #KEY_CR
++        jsr     ECHO
++
++; Initialize memory storage and run the module constructors
++
++        jsr     zerobss
++        jsr     initlib
++
++; Push the (empty) command-line arguments; and, call main()
++
++        jsr     callmain
++
++; Back from main (this is also the _exit entry): run the module destructors,
++; then go back to the Woz Monitor, which prints its "\" prompt.
++
++_exit:  jsr     donelib
++        jmp     ESCAPE
+diff --git a/libsrc/apple1/ctype.s b/libsrc/apple1/ctype.s
+new file mode 100644
+index 0000000..1301965
+--- /dev/null
++++ b/libsrc/apple1/ctype.s
+@@ -0,0 +1,5 @@
++; Character specification table.
++;
++; uses the "common" definition
++
++        .include "ctype_common.inc"
+diff --git a/libsrc/apple1/kbhit.s b/libsrc/apple1/kbhit.s
+new file mode 100644
+index 0000000..4c5c4bd
+--- /dev/null
++++ b/libsrc/apple1/kbhit.s
+@@ -0,0 +1,18 @@
++;
++; unsigned char kbhit (void);
++;
++
++        .export         _kbhit
++
++        .include        "apple1.inc"
++
++.proc   _kbhit
++
++        lda     KBDCR           ; Bit 7 is set when a key is ready
++        asl     a
++        lda     #$00
++        tax
++        rol     a               ; Return 1 if a key is ready, else 0
++        rts
++
++.endproc
+diff --git a/libsrc/apple1/mainargs.s b/libsrc/apple1/mainargs.s
+new file mode 100644
+index 0000000..ddd8864
+--- /dev/null
++++ b/libsrc/apple1/mainargs.s
+@@ -0,0 +1,21 @@
++;
++; Setup arguments for main
++;
++; The Apple-1 has no command line, so argc stays 0, the same as on the NES
++; and the Lynx.
++;
++
++        .constructor    initmainargs, 24
++        .import         __argc, __argv
++
++;---------------------------------------------------------------------------
++; Get possible command-line arguments. Goes into the special ONCE segment,
++; which may be reused after the startup code is run
++
++.segment        "ONCE"
++
++.proc   initmainargs
++
++        rts
++
++.endproc
+diff --git a/libsrc/apple1/oserror.s b/libsrc/apple1/oserror.s
+new file mode 100644
+index 0000000..19f39d6
+--- /dev/null
++++ b/libsrc/apple1/oserror.s
+@@ -0,0 +1,18 @@
++;
++; int __fastcall__ __osmaperrno (unsigned char oserror);
++; /* Map a system specific error into a system independent code */
++;
++; The Apple-1 has no operating system errors; this is the same dummy
++; implementation as on the Challenger 1P.
++;
++
++        .include        "errno.inc"
++        .export         ___osmaperrno
++
++.proc   ___osmaperrno
++
++        lda     #<EUNKNOWN
++        ldx     #>EUNKNOWN
++        rts
++
++.endproc
+diff --git a/libsrc/apple1/read.s b/libsrc/apple1/read.s
+new file mode 100644
+index 0000000..660b784
+--- /dev/null
++++ b/libsrc/apple1/read.s
+@@ -0,0 +1,123 @@
++;
++; int __fastcall__ read (int fd, void* buf, unsigned count);
++;
++; Reads from the keyboard; the file descriptor is ignored. Input is read a
++; line at a time, like the Woz Monitor does it: the keys are shown as they are
++; typed, "_" rubs out the last character, ESC cancels the line, and RETURN
++; ends it. The line, with a '\n' at its end, is kept in the monitor's input
++; buffer and handed out from there. CTRL-D at the start of a line is the end
++; of the file.
++;
++
++        .export         _read
++        .import         popax, popptr1, _cputc
++        .importzp       ptr1, ptr2, ptr3
++
++        .include        "apple1.inc"
++
++MAXLINE = 126                   ; Characters per line, without the '\n'
++
++.bss
++
++linelen:.res    1               ; Number of characters in the buffer
++linepos:.res    1               ; Index of the next one to hand out
++
++.code
++
++.proc   _read
++
++        sta     ptr3
++        stx     ptr3+1          ; Count in ptr3
++        jsr     popptr1         ; Buffer address in ptr1
++        jsr     popax           ; Drop the file descriptor
++        lda     #$00
++        sta     ptr2            ; Number of bytes read so far
++        sta     ptr2+1
++
++loop:   lda     ptr2            ; Done when count bytes were read
++        cmp     ptr3
++        lda     ptr2+1
++        sbc     ptr3+1
++        bcs     done
++
++        ldx     linepos
++        cpx     linelen         ; Anything left in the buffer?
++        bne     copy
++
++        lda     ptr2            ; No: return what was read so far, if any
++        ora     ptr2+1
++        bne     done
++        jsr     getline         ; Otherwise, read a new line
++        lda     linelen
++        beq     done            ; End of file: return 0
++        ldx     #$00            ; Start at the beginning of the line
++
++copy:   lda     IN,x
++        inx
++        stx     linepos
++        ldy     #$00
++        sta     (ptr1),y
++        inc     ptr1
++        bne     :+
++        inc     ptr1+1
++:       inc     ptr2
++        bne     loop
++        inc     ptr2+1
++        bne     loop            ; Branch always
++
++done:   lda     ptr2
++        ldx     ptr2+1
++        rts
++
++.endproc
++
++; Read a line into the monitor's input buffer
++
++.proc   getline
++
++        ldx     #$00
++next:   lda     KBDCR           ; Wait for a key
++        bpl     next
++        lda     KBD
++        and     #$7F
++
++        cmp     #KEY_CR
++        beq     eol
++        cmp     #KEY_RUBOUT
++        beq     rubout
++        cmp     #KEY_ESC
++        beq     cancel
++        cmp     #$04            ; CTRL-D
++        bne     store
++        cpx     #$00
++        beq     eof             ; At the start of a line: end of file
++
++store:  cpx     #MAXLINE
++        bcs     next            ; Line is full, ignore the key
++        sta     IN,x
++        inx
++        jsr     _cputc          ; Show it, keeps X
++        jmp     next
++
++rubout: cpx     #$00
++        beq     next
++        dex
++        jsr     ECHO            ; Show the "_", like the monitor does
++        jmp     next
++
++cancel: lda     #'\'            ; Like the monitor: "\" and a new line
++        jsr     ECHO
++        lda     #KEY_CR
++        jsr     ECHO
++        jmp     getline
++
++eol:    jsr     ECHO            ; New line on the screen
++        lda     #$0A            ; '\n' for the program
++        sta     IN,x
++        inx
++eof:    stx     linelen
++        lda     #$00
++        sta     linepos
++        rts
++
++.endproc
+diff --git a/libsrc/apple1/sysuname.s b/libsrc/apple1/sysuname.s
+new file mode 100644
+index 0000000..d3678a1
+--- /dev/null
++++ b/libsrc/apple1/sysuname.s
+@@ -0,0 +1,34 @@
++;
++; unsigned char __fastcall__ _sysuname (struct utsname* buf);
++;
++
++        .export         __sysuname, utsdata
++
++        .import         utscopy
++
++        __sysuname = utscopy
++
++;--------------------------------------------------------------------------
++; Data. We define a fixed utsname struct here and just copy it.
++
++.rodata
++
++utsdata:
++        ; sysname
++        .asciiz         "cc65"
++
++        ; nodename
++        .asciiz         ""
++
++        ; release
++        .byte           .string (>.version)
++        .byte           '.'
++        .byte           .string (<.version)
++        .byte           $00
++
++        ; version
++        .byte           '0'     ; unused
++        .byte           $00
++
++        ; machine
++        .asciiz         "Apple-1"
+diff --git a/libsrc/apple1/write.s b/libsrc/apple1/write.s
+new file mode 100644
+index 0000000..e8afdd8
+--- /dev/null
++++ b/libsrc/apple1/write.s
+@@ -0,0 +1,41 @@
++;
++; int __fastcall__ write (int fd, const void* buf, unsigned count);
++;
++; Writes to the display; the file descriptor is ignored.
++;
++
++        .export         _write
++        .import         popax, popptr1, _cputc
++        .importzp       ptr1, ptr2, ptr3
++
++.proc   _write
++
++        sta     ptr3
++        stx     ptr3+1          ; Count in ptr3
++        inx
++        stx     ptr2+1          ; Increment and store in ptr2
++        tax
++        inx
++        stx     ptr2
++        jsr     popptr1         ; Buffer address in ptr1
++        jsr     popax           ; Drop the file descriptor
++
++begin:  dec     ptr2
++        bne     outch
++        dec     ptr2+1
++        beq     done
++
++outch:  ldy     #0
++        lda     (ptr1),y
++        jsr     _cputc          ; Print it, translating '\n'
++
++        inc     ptr1
++        bne     begin
++        inc     ptr1+1
++        jmp     begin
++
++done:   lda     ptr3
++        ldx     ptr3+1
++        rts                     ; Return count
++
++.endproc
+diff --git a/samples/Makefile b/samples/Makefile
+index 31aea24..f18499f 100644
+--- a/samples/Makefile
++++ b/samples/Makefile
+@@ -193,6 +193,9 @@ EXELIST_agat =     \
+         hello      \
+         sieve
+ 
++EXELIST_apple1 =   \
++        checkversion
++
+ EXELIST_apple2 =   \
+         ascii      \
+         checkversion \
+@@ -475,6 +478,7 @@ all:
+ # List of every supported platform
+ TARGETS :=     \
+   agat         \
++  apple1       \
+   apple2       \
+   apple2enh    \
+   atari        \
+diff --git a/src/ca65/main.c b/src/ca65/main.c
+index 176dab2..fcf01e0 100644
+--- a/src/ca65/main.c
++++ b/src/ca65/main.c
+@@ -316,6 +316,10 @@ static void SetSys (const char* Sys)
+             NewSymbol ("__BBC__", 1);
+             break;
+ 
++        case TGT_APPLE1:
++            NewSymbol ("__APPLE1__", 1);
++            break;
++
+         case TGT_APPLE2:
+             NewSymbol ("__APPLE2__", 1);
+             break;
+diff --git a/src/cc65/main.c b/src/cc65/main.c
+index 181745c..ecf2267 100644
+--- a/src/cc65/main.c
++++ b/src/cc65/main.c
+@@ -226,6 +226,10 @@ static void SetSys (const char* Sys)
+             DefineNumericMacro ("__BBC__", 1);
+             break;
+ 
++        case TGT_APPLE1:
++            DefineNumericMacro ("__APPLE1__", 1);
++            break;
++
+         case TGT_APPLE2:
+             DefineNumericMacro ("__APPLE2__", 1);
+             break;
+diff --git a/src/common/target.c b/src/common/target.c
+index cd2f6ff..700c2b8 100644
+--- a/src/common/target.c
++++ b/src/common/target.c
+@@ -164,6 +164,7 @@ struct TargetEntry {
+ static const TargetEntry TargetMap[] = {
+ /* BEGIN SORTED.SH */
+     {   "agat",         TGT_AGAT         },
++    {   "apple1",       TGT_APPLE1       },
+     {   "apple2",       TGT_APPLE2       },
+     {   "apple2enh",    TGT_APPLE2ENH    },
+     {   "apple3",       TGT_APPLE3       },
+@@ -259,6 +260,7 @@ static const TargetProperties PropertyTable[TGT_COUNT] = {
+     { "geos-c-prn",     CPU_6502,       BINFMT_BINARY,      CTNone  },
+     { "geos-c-in",      CPU_6502,       BINFMT_BINARY,      CTNone  },
+     { "geos-c-in128",   CPU_6502,       BINFMT_BINARY,      CTNone  },
++    { "apple1",         CPU_6502,       BINFMT_BINARY,      CTNone  },
+ };
+ 
+ /* Target system */
+diff --git a/src/common/target.h b/src/common/target.h
+index db8ae06..4da3a4d 100644
+--- a/src/common/target.h
++++ b/src/common/target.h
+@@ -97,6 +97,7 @@ typedef enum {
+     TGT_GEOS_CBM_PRINTER,
+     TGT_GEOS_CBM_INPUT,
+     TGT_GEOS_CBM_INPUT128,
++    TGT_APPLE1,
+     TGT_COUNT                   /* Number of target systems */
+ } target_t;
+ 
+diff --git a/targettest/Makefile b/targettest/Makefile
+index edcc2be..ca0e37d 100644
+--- a/targettest/Makefile
++++ b/targettest/Makefile
+@@ -456,6 +456,14 @@ EXELIST_vic20 = \
+ 	strqtok-test \
+ 	uname-test
+ 
++# omitted (too large for a 4K Apple-1): div-test
++EXELIST_apple1 = \
++	minimal \
++	arg-test \
++	moddiv-test \
++	strnlen \
++	strqtok-test
++
+ # omitted: cpeek-test, clock
+ EXELIST_apple2 = \
+ 	minimal \
+@@ -817,6 +825,7 @@ all:
+ # --------------------------------------------------------------------------
+ # List of every supported platform
+ TARGETS :=     \
++  apple1       \
+   apple2       \
+   apple2enh    \
+   atari        \
+diff --git a/util/.gitignore b/util/.gitignore
+index 4da436a..c47f76f 100644
+--- a/util/.gitignore
++++ b/util/.gitignore
+@@ -1,3 +1,4 @@
++/apple1/bin2woz
+ /atari/ataricvt
+ /gamate/gamate-fixcart
+ /zlib/deflater
+diff --git a/util/Makefile b/util/Makefile
+index 96d2ec6..30e7a7d 100644
+--- a/util/Makefile
++++ b/util/Makefile
+@@ -14,12 +14,14 @@ ifdef QUIET
+     PD = --no-print-directory
+ endif
+ 
+-.PHONY: atari gamate zlib
++.PHONY: apple1 atari gamate zlib
+ 
+-util: atari gamate zlib
++util: apple1 atari gamate zlib
+ 
+ all: util
+ 
++apple1:
++	@$(MAKE) -C apple1 $(PD) $(PQ)
+ atari:
+ 	@$(MAKE) -C atari $(PD) $(PQ)
+ gamate:
+@@ -28,6 +30,7 @@ zlib:
+ 	@$(MAKE) -C zlib $(PD) $(PQ)
+ 
+ mostlyclean clean:
++	@$(MAKE) -C apple1 $(PD) $@ $(PQ)
+ 	@$(MAKE) -C atari $(PD) $@ $(PQ)
+ 	@$(MAKE) -C gamate $(PD) $@ $(PQ)
+ 	@$(MAKE) -C zlib $(PD) $@ $(PQ)
+diff --git a/util/apple1/Makefile b/util/apple1/Makefile
+new file mode 100644
+index 0000000..15d49bd
+--- /dev/null
++++ b/util/apple1/Makefile
+@@ -0,0 +1,44 @@
++# ---- Display info during parsing phase ----
++SILENT:=$(findstring s,$(word 1, $(MAKEFLAGS)))
++ifneq ($(SILENT),s)
++    $(info Using Makefile: $(realpath $(firstword $(MAKEFILE_LIST))) $(MAKECMDGOALS))
++endif
++
++ifeq ($(SILENT),s)
++    QUIET = 1
++endif
++
++ifdef QUIET
++    .SILENT:
++endif
++
++CC = $(CROSS_COMPILE)gcc
++
++ifdef CROSS_COMPILE
++  $(info CC: $(CC))
++endif
++
++ifneq ($(shell echo),)
++  CMD_EXE = 1
++endif
++
++ifdef CMD_EXE
++  DEL = -del /f
++else
++  DEL = $(RM)
++endif
++
++CFLAGS += -O3 -Wall -Wextra -Wno-char-subscripts $(USER_CFLAGS)
++
++.PHONY: mostlyclean clean
++
++apple1: bin2woz
++
++bin2woz: bin2woz.c
++	$(if $(QUIET),echo HOST:$@)
++	$(CC) $(CFLAGS) -o bin2woz bin2woz.c
++
++mostlyclean clean:
++	$(DEL) bin2woz
++
++install zip:
+diff --git a/util/apple1/bin2woz.c b/util/apple1/bin2woz.c
+new file mode 100644
+index 0000000..d4c896e
+--- /dev/null
++++ b/util/apple1/bin2woz.c
+@@ -0,0 +1,109 @@
++/*
++** bin2woz - convert a binary file into Woz Monitor input for the Apple-1.
++**
++** The Woz Monitor stores bytes that are typed as "ADDR: XX XX XX ...". So the
++** output of this program can be sent to an Apple-1 over a serial interface,
++** or pasted into an emulator, to load the program. With -r, it ends with the
++** "R" command that starts the program.
++**
++** Usage: bin2woz [-a address] [-r] input.bin [output.txt]
++**
++** The address is the load address of the program, in hex; it defaults to
++** 0280, where programs built with the cc65 apple1 target start.
++*/
++
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++#define BYTES_PER_LINE  8
++
++static void usage (const char* program_name)
++{
++    fprintf (stderr, "Usage: %s [-a address] [-r] input.bin [output.txt]\n"
++                     "  -a address  load address in hex (default 0280)\n"
++                     "  -r          add the command that runs the program\n",
++             program_name);
++    exit (EXIT_FAILURE);
++}
++
++int main (int argc, char* argv[])
++{
++    unsigned long load_address = 0x0280;
++    int add_run_command = 0;
++    const char* input_name = NULL;
++    const char* output_name = NULL;
++    FILE* input_file;
++    FILE* output_file = stdout;
++    unsigned long current_address;
++    int current_byte;
++    int argument_index;
++    char* parse_end;
++
++    for (argument_index = 1; argument_index < argc; ++argument_index) {
++        const char* argument = argv[argument_index];
++        if (strcmp (argument, "-a") == 0 && argument_index + 1 < argc) {
++            load_address = strtoul (argv[++argument_index], &parse_end, 16);
++            if (*parse_end != '\0' || load_address > 0xFFFF) {
++                usage (argv[0]);
++            }
++        } else if (strcmp (argument, "-r") == 0) {
++            add_run_command = 1;
++        } else if (argument[0] == '-') {
++            usage (argv[0]);
++        } else if (input_name == NULL) {
++            input_name = argument;
++        } else if (output_name == NULL) {
++            output_name = argument;
++        } else {
++            usage (argv[0]);
++        }
++    }
++    if (input_name == NULL) {
++        usage (argv[0]);
++    }
++
++    input_file = fopen (input_name, "rb");
++    if (input_file == NULL) {
++        perror (input_name);
++        return EXIT_FAILURE;
++    }
++    if (output_name != NULL) {
++        output_file = fopen (output_name, "w");
++        if (output_file == NULL) {
++            perror (output_name);
++            fclose (input_file);
++            return EXIT_FAILURE;
++        }
++    }
++
++    current_address = load_address;
++    while ((current_byte = getc (input_file)) != EOF) {
++        if (current_address > 0xFFFF) {
++            fprintf (stderr, "%s: file too large for address %04lX\n",
++                     input_name, load_address);
++            return EXIT_FAILURE;
++        }
++        if ((current_address - load_address) % BYTES_PER_LINE == 0) {
++            if (current_address != load_address) {
++                fputc ('\n', output_file);
++            }
++            fprintf (output_file, "%04lX:", current_address);
++        }
++        fprintf (output_file, " %02X", current_byte);
++        ++current_address;
++    }
++    if (current_address != load_address) {
++        fputc ('\n', output_file);
++    }
++    if (add_run_command) {
++        fprintf (output_file, "%04lXR\n", load_address);
++    }
++
++    fclose (input_file);
++    if (output_file != stdout && fclose (output_file) != 0) {
++        perror (output_name);
++        return EXIT_FAILURE;
++    }
++    return EXIT_SUCCESS;
++}

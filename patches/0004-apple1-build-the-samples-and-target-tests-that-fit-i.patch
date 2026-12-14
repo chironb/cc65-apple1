@@ -1,0 +1,63 @@
+From bf3c7289f510daaaee9d744482d1f13998737b11 Mon Sep 17 00:00:00 2001
+From: Chiron Bramberger <chiron@bramberger.com>
+Date: Mon, 14 Dec 2026 00:17:16 -0500
+Subject: [PATCH 4/5] apple1: build the samples and target tests that fit in 4K
+
+Co-authored-by: Claude <noreply@anthropic.com>
+---
+ samples/Makefile    | 4 ++++
+ targettest/Makefile | 9 +++++++++
+ 2 files changed, 13 insertions(+)
+
+diff --git a/samples/Makefile b/samples/Makefile
+index 31aea24..f18499f 100644
+--- a/samples/Makefile
++++ b/samples/Makefile
+@@ -193,6 +193,9 @@ EXELIST_agat =     \
+         hello      \
+         sieve
+ 
++EXELIST_apple1 =   \
++        checkversion
++
+ EXELIST_apple2 =   \
+         ascii      \
+         checkversion \
+@@ -475,6 +478,7 @@ all:
+ # List of every supported platform
+ TARGETS :=     \
+   agat         \
++  apple1       \
+   apple2       \
+   apple2enh    \
+   atari        \
+diff --git a/targettest/Makefile b/targettest/Makefile
+index edcc2be..ca0e37d 100644
+--- a/targettest/Makefile
++++ b/targettest/Makefile
+@@ -456,6 +456,14 @@ EXELIST_vic20 = \
+ 	strqtok-test \
+ 	uname-test
+ 
++# omitted (too large for a 4K Apple-1): div-test
++EXELIST_apple1 = \
++	minimal \
++	arg-test \
++	moddiv-test \
++	strnlen \
++	strqtok-test
++
+ # omitted: cpeek-test, clock
+ EXELIST_apple2 = \
+ 	minimal \
+@@ -817,6 +825,7 @@ all:
+ # --------------------------------------------------------------------------
+ # List of every supported platform
+ TARGETS :=     \
++  apple1       \
+   apple2       \
+   apple2enh    \
+   atari        \
+-- 
+2.43.0
+
