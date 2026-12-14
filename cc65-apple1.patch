@@ -65,24 +65,225 @@ index 0000000..8baf2ee
 +KEY_CR          = $0D           ; RETURN
 +KEY_ESC         = $1B           ; ESC, cancels a line
 +KEY_RUBOUT      = $5F           ; "_", the monitor's rubout key
-diff --git a/cfg/apple1.cfg b/cfg/apple1.cfg
+diff --git a/asminc/apple1_upper_charmap.inc b/asminc/apple1_upper_charmap.inc
 new file mode 100644
-index 0000000..de8edf3
+index 0000000..f0fbf93
 --- /dev/null
-+++ b/cfg/apple1.cfg
-@@ -0,0 +1,39 @@
-+# Linker configuration for the Apple-1.
++++ b/asminc/apple1_upper_charmap.inc
+@@ -0,0 +1,59 @@
++;/*****************************************************************************/
++;/*                                                                           */
++;/*                          apple1_upper_charmap.inc                         */
++;/*                                                                           */
++;/*     Apple-1 upper case string mapping (ISO-8859-1 -> upper case ASCII)    */
++;/*                                                                           */
++;/*                                                                           */
++;/* 2026-12-14, Chiron Bramberger                                             */
++;/*                                                                           */
++;/* This software is provided "as-is", without any expressed or implied       */
++;/* warranty.  In no event will the authors be held liable for any damages    */
++;/* arising from the use of this software.                                    */
++;/*                                                                           */
++;/* Permission is granted to anyone to use this software for any purpose,     */
++;/* including commercial applications, and to alter it and redistribute it    */
++;/* freely, subject to the following restrictions:                            */
++;/*                                                                           */
++;/* 1. The origin of this software must not be misrepresented; you must not   */
++;/*    claim that you wrote the original software. If you use this software   */
++;/*    in a product, an acknowledgment in the product documentation would be  */
++;/*    appreciated, but is not required.                                      */
++;/* 2. Altered source versions must be plainly marked as such, and must not   */
++;/*    be misrepresented as being the original software.                      */
++;/* 3. This notice must not be removed or altered from any source             */
++;/*    distribution.                                                          */
++;/*                                                                           */
++;/*****************************************************************************/
++;
++; The Apple-1 shows only upper case letters, and its keyboard sends only upper
++; case letters. Including this file turns the lower case letters of strings
++; and character constants into upper case.
++;
++
++.charmap $61, $41
++.charmap $62, $42
++.charmap $63, $43
++.charmap $64, $44
++.charmap $65, $45
++.charmap $66, $46
++.charmap $67, $47
++.charmap $68, $48
++.charmap $69, $49
++.charmap $6A, $4A
++.charmap $6B, $4B
++.charmap $6C, $4C
++.charmap $6D, $4D
++.charmap $6E, $4E
++.charmap $6F, $4F
++.charmap $70, $50
++.charmap $71, $51
++.charmap $72, $52
++.charmap $73, $53
++.charmap $74, $54
++.charmap $75, $55
++.charmap $76, $56
++.charmap $77, $57
++.charmap $78, $58
++.charmap $79, $59
++.charmap $7A, $5A
+diff --git a/cfg/apple1-32k.cfg b/cfg/apple1-32k.cfg
+new file mode 100644
+index 0000000..c61f0ff
+--- /dev/null
++++ b/cfg/apple1-32k.cfg
+@@ -0,0 +1,38 @@
++# Linker configuration for the Apple-1 with 32K of RAM from $0000 to $7FFF,
++# such as the Replica 1.
 +#
 +# Programs load at $0280, just above the Woz Monitor's input buffer, and are
-+# started from the monitor with 280R. The default is the 4K machine; for more
-+# RAM from $0000 up, link with -D __HIMEM__=..., for example
-+# -D __HIMEM__=0x2000 for 8K or -D __HIMEM__=0x8000 for a 32K Replica 1.
++# started from the monitor with 280R.
 +
 +FEATURES {
 +    STARTADDRESS: default = $0280;
 +}
 +SYMBOLS {
-+    __STACKSIZE__: type = weak, value = $0100; # 256 byte stack
++    __STACKSIZE__: type = weak, value = $0400; # 1K stack
++    __HIMEM__:     type = weak, value = $8000; # 32K RAM
++}
++MEMORY {
++    # The Woz Monitor uses $24 - $2B and the IRQ/BRK vector points to $0000
++    ZP:   file = "", define = yes, start = $0002, size = $001A;
++    MAIN: file = %O, define = yes, start = %S,    size = __HIMEM__ - __STACKSIZE__ - %S;
++}
++SEGMENTS {
++    ZEROPAGE: load = ZP,   type = zp;
++    STARTUP:  load = MAIN, type = ro;
++    LOWCODE:  load = MAIN, type = ro,  optional = yes;
++    ONCE:     load = MAIN, type = ro,  optional = yes;
++    CODE:     load = MAIN, type = ro;
++    RODATA:   load = MAIN, type = ro;
++    DATA:     load = MAIN, type = rw;
++    BSS:      load = MAIN, type = bss, define = yes;
++}
++FEATURES {
++    CONDES: type    = constructor,
++            label   = __CONSTRUCTOR_TABLE__,
++            count   = __CONSTRUCTOR_COUNT__,
++            segment = ONCE;
++    CONDES: type    = destructor,
++            label   = __DESTRUCTOR_TABLE__,
++            count   = __DESTRUCTOR_COUNT__,
++            segment = RODATA;
++}
+diff --git a/cfg/apple1-8k-e000.cfg b/cfg/apple1-8k-e000.cfg
+new file mode 100644
+index 0000000..4e13637
+--- /dev/null
++++ b/cfg/apple1-8k-e000.cfg
+@@ -0,0 +1,43 @@
++# Linker configuration for the Apple-1 with 8K of RAM in two banks: 4K from
++# $0000 to $0FFF, and 4K from $E000 to $EFFF (where Apple-1 BASIC is loaded).
++#
++# The program's code goes into the upper bank; everything else, and the C
++# stack, stays in the lower one. ld65 writes two files: the one named with -o,
++# for $0280, and the same name plus ".e000", for $E000. Load both, then start
++# the program with 280R. For example:
++#
++#     cl65 -t apple1 -C apple1-8k-e000.cfg -o game.bin game.c
++#     bin2woz -r game.bin game.bin.e000@E000 > game.txt
++
++FEATURES {
++    STARTADDRESS: default = $0280;
++}
++SYMBOLS {
++    __STACKSIZE__: type = weak, value = $0080; # 128 byte stack
++}
++MEMORY {
++    # The Woz Monitor uses $24 - $2B and the IRQ/BRK vector points to $0000
++    ZP:   file = "", define = yes, start = $0002, size = $001A;
++    MAIN: file = %O, define = yes, start = %S,    size = $1000 - __STACKSIZE__ - %S;
++    HIGH: file = "%O.e000",          start = $E000, size = $1000;
++}
++SEGMENTS {
++    ZEROPAGE: load = ZP,   type = zp;
++    STARTUP:  load = MAIN, type = ro;
++    LOWCODE:  load = MAIN, type = ro,  optional = yes;
++    ONCE:     load = MAIN, type = ro,  optional = yes;
++    CODE:     load = HIGH, type = ro;
++    RODATA:   load = MAIN, type = ro;
++    DATA:     load = MAIN, type = rw;
++    BSS:      load = MAIN, type = bss, define = yes;
++}
++FEATURES {
++    CONDES: type    = constructor,
++            label   = __CONSTRUCTOR_TABLE__,
++            count   = __CONSTRUCTOR_COUNT__,
++            segment = ONCE;
++    CONDES: type    = destructor,
++            label   = __DESTRUCTOR_TABLE__,
++            count   = __DESTRUCTOR_COUNT__,
++            segment = RODATA;
++}
+diff --git a/cfg/apple1-8k.cfg b/cfg/apple1-8k.cfg
+new file mode 100644
+index 0000000..4707fe3
+--- /dev/null
++++ b/cfg/apple1-8k.cfg
+@@ -0,0 +1,37 @@
++# Linker configuration for the Apple-1 with 8K of RAM from $0000 to $1FFF.
++#
++# Programs load at $0280, just above the Woz Monitor's input buffer, and are
++# started from the monitor with 280R.
++
++FEATURES {
++    STARTADDRESS: default = $0280;
++}
++SYMBOLS {
++    __STACKSIZE__: type = weak, value = $0080; # 128 byte stack
++    __HIMEM__:     type = weak, value = $2000; # 8K RAM
++}
++MEMORY {
++    # The Woz Monitor uses $24 - $2B and the IRQ/BRK vector points to $0000
++    ZP:   file = "", define = yes, start = $0002, size = $001A;
++    MAIN: file = %O, define = yes, start = %S,    size = __HIMEM__ - __STACKSIZE__ - %S;
++}
++SEGMENTS {
++    ZEROPAGE: load = ZP,   type = zp;
++    STARTUP:  load = MAIN, type = ro;
++    LOWCODE:  load = MAIN, type = ro,  optional = yes;
++    ONCE:     load = MAIN, type = ro,  optional = yes;
++    CODE:     load = MAIN, type = ro;
++    RODATA:   load = MAIN, type = ro;
++    DATA:     load = MAIN, type = rw;
++    BSS:      load = MAIN, type = bss, define = yes;
++}
++FEATURES {
++    CONDES: type    = constructor,
++            label   = __CONSTRUCTOR_TABLE__,
++            count   = __CONSTRUCTOR_COUNT__,
++            segment = ONCE;
++    CONDES: type    = destructor,
++            label   = __DESTRUCTOR_TABLE__,
++            count   = __DESTRUCTOR_COUNT__,
++            segment = RODATA;
++}
+diff --git a/cfg/apple1.cfg b/cfg/apple1.cfg
+new file mode 100644
+index 0000000..a91126e
+--- /dev/null
++++ b/cfg/apple1.cfg
+@@ -0,0 +1,39 @@
++# Linker configuration for the Apple-1 with 4K of RAM from $0000 to $0FFF.
++#
++# Programs load at $0280, just above the Woz Monitor's input buffer, and are
++# started from the monitor with 280R. For other RAM layouts, use
++# apple1-8k.cfg (8K from $0000), apple1-8k-e000.cfg (4K from $0000 and 4K
++# from $E000) or apple1-32k.cfg (32K from $0000, such as the Replica 1).
++
++FEATURES {
++    STARTADDRESS: default = $0280;
++}
++SYMBOLS {
++    __STACKSIZE__: type = weak, value = $0080; # 128 byte stack
 +    __HIMEM__:     type = weak, value = $1000; # 4K RAM
 +}
 +MEMORY {
@@ -112,10 +313,10 @@ index 0000000..de8edf3
 +}
 diff --git a/doc/apple1.sgml b/doc/apple1.sgml
 new file mode 100644
-index 0000000..9c596e9
+index 0000000..c55d3e4
 --- /dev/null
 +++ b/doc/apple1.sgml
-@@ -0,0 +1,186 @@
+@@ -0,0 +1,232 @@
 +<!doctype linuxdoc system>
 +
 +<article>
@@ -160,38 +361,63 @@ index 0000000..9c596e9
 +
 +The Woz Monitor loads programs that are typed in, or sent over a serial
 +interface, as lines of hex bytes such as <tt/0280: A2 FF 9A D8/. The
-+<tt/bin2woz/ utility in <tt>util/apple1</tt> converts a binary into that form:
++<tt/bin2woz/ utility in <tt>util/apple1</tt> converts binaries into that form:
 +
 +<tscreen><verb>
 +    cl65 -t apple1 -O hello.c -o hello.bin
-+    bin2woz -r hello.bin hello.txt
++    bin2woz -r -o hello.txt hello.bin
 +</verb></tscreen>
 +
 +The <tt/-r/ option adds the <tt/280R/ command that starts the program after
-+it is loaded. <tt/-a/ sets another load address, in hex.
++it is loaded. A file loads at &dollar;0280, or at the hex address that follows
++an <tt/@/ after its name; see the <tt/apple1-8k-e000.cfg/ configuration below.
 +
 +
 +
 +<sect>Memory layout<p>
 +
-+The default linker configuration is for the 4K machine. Programs use the RAM
-+from &dollar;0280 to &dollar;0FFF, minus the C stack. The Woz Monitor keeps
-+its input buffer at &dollar;0200 - &dollar;027F and its variables at
-+&dollar;24 - &dollar;2B.
++Programs start at &dollar;0280. The Woz Monitor keeps its input buffer at
++&dollar;0200 - &dollar;027F and its variables at &dollar;24 - &dollar;2B. There
++is a linker configuration for each of the usual RAM layouts; select one with
++<tt/-C/:
 +
-+The linker config takes the top of RAM from the symbol <tt/__HIMEM__/. For a
-+machine with more RAM from &dollar;0000 up, link with
-+<tt/-D __HIMEM__=0x2000/ for 8K, or <tt/-D __HIMEM__=0x8000/ for the 32K of a
-+Replica 1. If a program and its stack don't fit, the linker reports an
-+overflow.
++<descrip>
++  <tag><tt/apple1.cfg/ (the default)</tag>
++  4K from &dollar;0000 to &dollar;0FFF, the Apple-1 as it was sold. 128 byte
++  C stack.
++
++  <tag><tt/apple1-8k.cfg/</tag>
++  8K from &dollar;0000 to &dollar;1FFF. 128 byte C stack, as in the 4K + 4K
++  layout below, so a program that fits one 8K layout also fits the other.
++
++  <tag><tt/apple1-8k-e000.cfg/</tag>
++  8K in two banks: 4K from &dollar;0000 to &dollar;0FFF and 4K from
++  &dollar;E000 to &dollar;EFFF, the other layout the Apple-1 was sold with
++  (Apple-1 BASIC loads at &dollar;E000). The program's code goes into the upper
++  bank; its data and the 128 byte C stack stay in the lower one. The linker
++  writes two files: the one named with <tt/-o/, for &dollar;0280, and the same
++  name with <tt/.e000/ added, for &dollar;E000. Load both:
++
++<tscreen><verb>
++    cl65 -t apple1 -C apple1-8k-e000.cfg -O game.c -o game.bin
++    bin2woz -r -o game.txt game.bin game.bin.e000@E000
++</verb></tscreen>
++
++  <tag><tt/apple1-32k.cfg/</tag>
++  32K from &dollar;0000 to &dollar;7FFF, such as the Replica 1. 1K C stack.
++</descrip>
++
++In <tt/apple1.cfg/, <tt/apple1-8k.cfg/ and <tt/apple1-32k.cfg/, the top of RAM
++can also be set with <tt/-D __HIMEM__=.../, and in all of them the stack size
++with <tt/-D __STACKSIZE__=.../. If a program and its stack don't fit, the
++linker reports an overflow.
 +
 +Special locations:
 +
 +<descrip>
 +  <tag/Stack/
-+  The C runtime stack starts at the top of RAM and grows downwards. Its
-+  default size is 256 bytes; it can be changed with
-+  <tt/-D __STACKSIZE__=.../ when linking.
++  The C runtime stack starts at the top of the RAM that holds the program's
++  data and grows downwards.
 +
 +  <tag/Heap/
 +  The C heap is located at the end of the program and grows towards the C
@@ -211,16 +437,37 @@ index 0000000..9c596e9
 +Programs containing Apple-1 specific code may use the <tt/apple1.h/ header
 +file. It defines the registers of the PIA (<tt/KBD/, <tt/KBDCR/,
 +<tt/DSP/ and <tt/DSPCR/) and the codes of the RETURN, ESC and rubout keys.
++<tt/apple1_upper_charmap.h/ is described under "Character set".
++
++
++
++<sect>Character set<p>
++
++The Apple-1 display shows 24 lines of 40 characters, and only the 64 upper
++case letters, digits and punctuation characters of its character generator.
++It acts only on the carriage return (CR), which starts a new line; it ignores
++all other control codes, and it can't position the cursor or clear the screen.
++The keyboard sends only upper case letters.
++
++The compiler translates <tt/'\n'/ to CR and <tt/'\r'/ to LF, as on the CBM
++machines, so strings in memory end their lines the way the Apple-1 does and
++can be printed directly with the monitor's ECHO routine. All other characters
++are ASCII.
++
++Lower case letters stay lower case by default, because the library relies on
++them (<tt/printf()/ tells <tt/%x/ from <tt/%X/, for example); the console
++output shows them in upper case. Programs that print text through the monitor
++directly, or compare characters typed on the keyboard with character
++constants, can include <tt/apple1_upper_charmap.h/ (or, in assembly,
++<tt/apple1_upper_charmap.inc/). It turns the program's lower case letters into
++upper case, so that <tt/key == 'y'/ matches the Y key and <tt/"yes"/ is
++stored as YES. This also changes the letters of <tt/printf()/ and
++<tt/scanf()/ conversions such as <tt/%d/, which then no longer match the
++library; use it only in code that doesn't pass format strings to the library.
 +
 +
 +
 +<sect>Console I/O<p>
-+
-+The Apple-1 display shows 24 lines of 40 characters, and only the 64 upper
-+case letters, digits and punctuation characters of its character generator.
-+It acts only on the carriage return, which starts a new line; it ignores all
-+other control codes, and it can't position the cursor or clear the screen.
-+So the runtime does this:
 +
 +<itemize>
 +<item>Output goes through the Woz Monitor's ECHO routine. <tt/'\n'/ starts a
@@ -264,8 +511,8 @@ index 0000000..9c596e9
 +
 +<item>4K is little room for a C program: one that uses <tt/printf()/ and
 +      reads lines with <tt/fgets()/ takes about 3K. Prefer <tt/puts()/ and
-+      <tt/cputs()/ over <tt/printf()/ where possible, and use the
-+      <tt/__HIMEM__/ symbol when there is more RAM.
++      <tt/cputs()/ over <tt/printf()/ where possible, and use one of the
++      bigger configurations when there is more RAM.
 +</itemize>
 +
 +
@@ -432,6 +679,82 @@ index 0000000..d0f2cad
 +
 +/* End of apple1.h */
 +#endif
+diff --git a/include/apple1_upper_charmap.h b/include/apple1_upper_charmap.h
+new file mode 100644
+index 0000000..d9a11ab
+--- /dev/null
++++ b/include/apple1_upper_charmap.h
+@@ -0,0 +1,70 @@
++/*****************************************************************************/
++/*                                                                           */
++/*                           apple1_upper_charmap.h                          */
++/*                                                                           */
++/*     Apple-1 upper case string mapping (ISO-8859-1 -> upper case ASCII)    */
++/*                                                                           */
++/*                                                                           */
++/* 2026-12-14, Chiron Bramberger                                             */
++/*                                                                           */
++/* This software is provided "as-is", without any expressed or implied       */
++/* warranty.  In no event will the authors be held liable for any damages    */
++/* arising from the use of this software.                                    */
++/*                                                                           */
++/* Permission is granted to anyone to use this software for any purpose,     */
++/* including commercial applications, and to alter it and redistribute it    */
++/* freely, subject to the following restrictions:                            */
++/*                                                                           */
++/* 1. The origin of this software must not be misrepresented; you must not   */
++/*    claim that you wrote the original software. If you use this software   */
++/*    in a product, an acknowledgment in the product documentation would be  */
++/*    appreciated, but is not required.                                      */
++/* 2. Altered source versions must be plainly marked as such, and must not   */
++/*    be misrepresented as being the original software.                      */
++/* 3. This notice must not be removed or altered from any source             */
++/*    distribution.                                                          */
++/*                                                                           */
++/*****************************************************************************/
++
++/* The Apple-1 shows only upper case letters, and its keyboard sends only upper
++** case letters. Including this file turns the lower case letters of the
++** program's strings and character constants into upper case, so that
++**
++**     if (key == 'y') puts ("yes");
++**
++** matches the Y key and shows "YES" with the letters already in upper case in
++** memory.
++**
++** Note: this also changes the letters of printf() and scanf() conversions such
++** as %d or %s, which then no longer match the library. Use it only in code
++** that doesn't pass format strings to the library.
++*/
++
++/* No include guard here!  Multiple use in one file might be intentional. */
++
++#pragma charmap (0x61, 0x41)
++#pragma charmap (0x62, 0x42)
++#pragma charmap (0x63, 0x43)
++#pragma charmap (0x64, 0x44)
++#pragma charmap (0x65, 0x45)
++#pragma charmap (0x66, 0x46)
++#pragma charmap (0x67, 0x47)
++#pragma charmap (0x68, 0x48)
++#pragma charmap (0x69, 0x49)
++#pragma charmap (0x6A, 0x4A)
++#pragma charmap (0x6B, 0x4B)
++#pragma charmap (0x6C, 0x4C)
++#pragma charmap (0x6D, 0x4D)
++#pragma charmap (0x6E, 0x4E)
++#pragma charmap (0x6F, 0x4F)
++#pragma charmap (0x70, 0x50)
++#pragma charmap (0x71, 0x51)
++#pragma charmap (0x72, 0x52)
++#pragma charmap (0x73, 0x53)
++#pragma charmap (0x74, 0x54)
++#pragma charmap (0x75, 0x55)
++#pragma charmap (0x76, 0x56)
++#pragma charmap (0x77, 0x57)
++#pragma charmap (0x78, 0x58)
++#pragma charmap (0x79, 0x59)
++#pragma charmap (0x7A, 0x5A)
 diff --git a/include/target.h b/include/target.h
 index bba59f3..55dbbe0 100644
 --- a/include/target.h
@@ -506,16 +829,18 @@ index 0000000..a42adb4
 +.endproc
 diff --git a/libsrc/apple1/cputc.s b/libsrc/apple1/cputc.s
 new file mode 100644
-index 0000000..500c173
+index 0000000..f558e82
 --- /dev/null
 +++ b/libsrc/apple1/cputc.s
-@@ -0,0 +1,34 @@
+@@ -0,0 +1,31 @@
 +;
 +; void __fastcall__ cputc (char c);
 +;
 +; The Apple-1 display shows only upper case letters, digits and punctuation,
-+; and acts only on CR, which starts a new line. So '\n' starts a new line,
-+; '\r' is ignored, and lower case letters are shown in upper case.
++; and acts only on CR, which starts a new line. The compiler already turns
++; '\n' into CR and lower case letters into upper case (and '\r' into $0A);
++; this also covers characters that come from elsewhere at run time: $0A is
++; ignored, and lower case letters are shown in upper case.
 +;
 +; Important note: The implementation of cputs() relies on the cputc() function
 +; not clobbering ptr1. Beware when rewriting or changing this function!
@@ -527,16 +852,11 @@ index 0000000..500c173
 +
 +.proc   _cputc
 +
-+        cmp     #$0A            ; '\n'?
-+        bne     notlf
-+        lda     #KEY_CR         ; New line
-+        jmp     ECHO
-+
-+notlf:  cmp     #$0D            ; '\r'?
++        cmp     #$0A            ; '\r', or a line feed?
 +        beq     done            ; Ignore it, CR already starts a new line
-+        cmp     #'a'
++        cmp     #$61            ; Lower case letter?
 +        bcc     out
-+        cmp     #'z'+1
++        cmp     #$7B
 +        bcs     out
 +        and     #$DF            ; Make it upper case
 +out:    jmp     ECHO            ; Print it, keeps X and Y
@@ -725,18 +1045,18 @@ index 0000000..19f39d6
 +.endproc
 diff --git a/libsrc/apple1/read.s b/libsrc/apple1/read.s
 new file mode 100644
-index 0000000..660b784
+index 0000000..767faa0
 --- /dev/null
 +++ b/libsrc/apple1/read.s
-@@ -0,0 +1,123 @@
+@@ -0,0 +1,122 @@
 +;
 +; int __fastcall__ read (int fd, void* buf, unsigned count);
 +;
 +; Reads from the keyboard; the file descriptor is ignored. Input is read a
 +; line at a time, like the Woz Monitor does it: the keys are shown as they are
 +; typed, "_" rubs out the last character, ESC cancels the line, and RETURN
-+; ends it. The line, with a '\n' at its end, is kept in the monitor's input
-+; buffer and handed out from there. CTRL-D at the start of a line is the end
++; ends it. The line, with a CR (which is '\n' on the Apple-1) at its end, is
++; kept in the monitor's input buffer and handed out from there. CTRL-D at the start of a line is the end
 +; of the file.
 +;
 +
@@ -746,7 +1066,7 @@ index 0000000..660b784
 +
 +        .include        "apple1.inc"
 +
-+MAXLINE = 126                   ; Characters per line, without the '\n'
++MAXLINE = 126                   ; Characters per line, without the CR
 +
 +.bss
 +
@@ -843,8 +1163,7 @@ index 0000000..660b784
 +        jmp     getline
 +
 +eol:    jsr     ECHO            ; New line on the screen
-+        lda     #$0A            ; '\n' for the program
-+        sta     IN,x
++        sta     IN,x            ; CR is '\n' on the Apple-1
 +        inx
 +eof:    stx     linelen
 +        lda     #$00
@@ -894,7 +1213,7 @@ index 0000000..d3678a1
 +        .asciiz         "Apple-1"
 diff --git a/libsrc/apple1/write.s b/libsrc/apple1/write.s
 new file mode 100644
-index 0000000..e8afdd8
+index 0000000..de96954
 --- /dev/null
 +++ b/libsrc/apple1/write.s
 @@ -0,0 +1,41 @@
@@ -927,7 +1246,7 @@ index 0000000..e8afdd8
 +
 +outch:  ldy     #0
 +        lda     (ptr1),y
-+        jsr     _cputc          ; Print it, translating '\n'
++        jsr     _cputc          ; Print it
 +
 +        inc     ptr1
 +        bne     begin
@@ -992,10 +1311,40 @@ index 181745c..ecf2267 100644
              DefineNumericMacro ("__APPLE2__", 1);
              break;
 diff --git a/src/common/target.c b/src/common/target.c
-index cd2f6ff..700c2b8 100644
+index cd2f6ff..f937ea1 100644
 --- a/src/common/target.c
 +++ b/src/common/target.c
-@@ -164,6 +164,7 @@ struct TargetEntry {
+@@ -130,6 +130,29 @@ static const unsigned char CTPET[256] = {
+     0xF0,0xF1,0xF2,0xF3,0xF4,0xF5,0xF6,0xF7,0xF8,0xF9,0xFA,0xFB,0xFC,0xFD,0xFE,0xFF,
+ };
+ 
++/* Translation table ISO-8859-1 -> Apple-1
++** The Apple-1 display starts a new line on CR, so '\n' and '\r' are swapped,
++** as on the CBM machines. Everything else is plain ASCII.
++*/
++static const unsigned char CTApple1[256] = {
++    0x00,0x01,0x02,0x03,0x04,0x05,0x06,0x07,0x08,0x09,0x0D,0x0B,0x0C,0x0A,0x0E,0x0F,
++    0x10,0x11,0x12,0x13,0x14,0x15,0x16,0x17,0x18,0x19,0x1A,0x1B,0x1C,0x1D,0x1E,0x1F,
++    0x20,0x21,0x22,0x23,0x24,0x25,0x26,0x27,0x28,0x29,0x2A,0x2B,0x2C,0x2D,0x2E,0x2F,
++    0x30,0x31,0x32,0x33,0x34,0x35,0x36,0x37,0x38,0x39,0x3A,0x3B,0x3C,0x3D,0x3E,0x3F,
++    0x40,0x41,0x42,0x43,0x44,0x45,0x46,0x47,0x48,0x49,0x4A,0x4B,0x4C,0x4D,0x4E,0x4F,
++    0x50,0x51,0x52,0x53,0x54,0x55,0x56,0x57,0x58,0x59,0x5A,0x5B,0x5C,0x5D,0x5E,0x5F,
++    0x60,0x61,0x62,0x63,0x64,0x65,0x66,0x67,0x68,0x69,0x6A,0x6B,0x6C,0x6D,0x6E,0x6F,
++    0x70,0x71,0x72,0x73,0x74,0x75,0x76,0x77,0x78,0x79,0x7A,0x7B,0x7C,0x7D,0x7E,0x7F,
++    0x80,0x81,0x82,0x83,0x84,0x85,0x86,0x87,0x88,0x89,0x8A,0x8B,0x8C,0x8D,0x8E,0x8F,
++    0x90,0x91,0x92,0x93,0x94,0x95,0x96,0x97,0x98,0x99,0x9A,0x9B,0x9C,0x9D,0x9E,0x9F,
++    0xA0,0xA1,0xA2,0xA3,0xA4,0xA5,0xA6,0xA7,0xA8,0xA9,0xAA,0xAB,0xAC,0xAD,0xAE,0xAF,
++    0xB0,0xB1,0xB2,0xB3,0xB4,0xB5,0xB6,0xB7,0xB8,0xB9,0xBA,0xBB,0xBC,0xBD,0xBE,0xBF,
++    0xC0,0xC1,0xC2,0xC3,0xC4,0xC5,0xC6,0xC7,0xC8,0xC9,0xCA,0xCB,0xCC,0xCD,0xCE,0xCF,
++    0xD0,0xD1,0xD2,0xD3,0xD4,0xD5,0xD6,0xD7,0xD8,0xD9,0xDA,0xDB,0xDC,0xDD,0xDE,0xDF,
++    0xE0,0xE1,0xE2,0xE3,0xE4,0xE5,0xE6,0xE7,0xE8,0xE9,0xEA,0xEB,0xEC,0xED,0xEE,0xEF,
++    0xF0,0xF1,0xF2,0xF3,0xF4,0xF5,0xF6,0xF7,0xF8,0xF9,0xFA,0xFB,0xFC,0xFD,0xFE,0xFF,
++};
++
+ /* Translation table KOI8-R -> Agat-9 */
+ static unsigned char CTAgat[256] = {
+     0x00,0x01,0x02,0x03,0x04,0x05,0x06,0x07,0x08,0x09,0x0A,0x0B,0x0C,0x0D,0x0E,0x0F,
+@@ -164,6 +187,7 @@ struct TargetEntry {
  static const TargetEntry TargetMap[] = {
  /* BEGIN SORTED.SH */
      {   "agat",         TGT_AGAT         },
@@ -1003,11 +1352,11 @@ index cd2f6ff..700c2b8 100644
      {   "apple2",       TGT_APPLE2       },
      {   "apple2enh",    TGT_APPLE2ENH    },
      {   "apple3",       TGT_APPLE3       },
-@@ -259,6 +260,7 @@ static const TargetProperties PropertyTable[TGT_COUNT] = {
+@@ -259,6 +283,7 @@ static const TargetProperties PropertyTable[TGT_COUNT] = {
      { "geos-c-prn",     CPU_6502,       BINFMT_BINARY,      CTNone  },
      { "geos-c-in",      CPU_6502,       BINFMT_BINARY,      CTNone  },
      { "geos-c-in128",   CPU_6502,       BINFMT_BINARY,      CTNone  },
-+    { "apple1",         CPU_6502,       BINFMT_BINARY,      CTNone  },
++    { "apple1",         CPU_6502,       BINFMT_BINARY,      CTApple1 },
  };
  
  /* Target system */
@@ -1140,22 +1489,27 @@ index 0000000..15d49bd
 +install zip:
 diff --git a/util/apple1/bin2woz.c b/util/apple1/bin2woz.c
 new file mode 100644
-index 0000000..d4c896e
+index 0000000..a1fd14d
 --- /dev/null
 +++ b/util/apple1/bin2woz.c
-@@ -0,0 +1,109 @@
+@@ -0,0 +1,167 @@
 +/*
-+** bin2woz - convert a binary file into Woz Monitor input for the Apple-1.
++** bin2woz - convert binary files into Woz Monitor input for the Apple-1.
 +**
 +** The Woz Monitor stores bytes that are typed as "ADDR: XX XX XX ...". So the
 +** output of this program can be sent to an Apple-1 over a serial interface,
-+** or pasted into an emulator, to load the program. With -r, it ends with the
++** or pasted into an emulator, to load a program. With -r, it ends with the
 +** "R" command that starts the program.
 +**
-+** Usage: bin2woz [-a address] [-r] input.bin [output.txt]
++** Usage: bin2woz [-r] [-o output.txt] input.bin[@address] ...
 +**
-+** The address is the load address of the program, in hex; it defaults to
-+** 0280, where programs built with the cc65 apple1 target start.
++** Each address is the load address of its file, in hex. It defaults to 0280,
++** where programs built with the cc65 apple1 target start, for the first file;
++** later files need one. A program built with apple1-8k-e000.cfg, for example:
++**
++**     bin2woz -r game.bin game.bin.e000@E000 > game.txt
++**
++** The program is started at the address of the first file.
 +*/
 +
 +#include <stdio.h>
@@ -1163,72 +1517,70 @@ index 0000000..d4c896e
 +#include <string.h>
 +
 +#define BYTES_PER_LINE  8
++#define DEFAULT_ADDRESS 0x0280UL
 +
-+static void usage (const char* program_name)
++static const char* program_name;
++
++static void usage (void)
 +{
-+    fprintf (stderr, "Usage: %s [-a address] [-r] input.bin [output.txt]\n"
-+                     "  -a address  load address in hex (default 0280)\n"
-+                     "  -r          add the command that runs the program\n",
++    fprintf (stderr, "Usage: %s [-r] [-o output.txt] input.bin[@address] ...\n"
++                     "  -r          add the command that runs the program\n"
++                     "  -o file     write to file instead of standard output\n"
++                     "  @address    load address in hex (default 0280 for the first file)\n",
 +             program_name);
 +    exit (EXIT_FAILURE);
 +}
 +
-+int main (int argc, char* argv[])
++/* Write one file as Woz Monitor input. Returns 0 on success. */
++static int convert_file (const char* argument, int is_first_file,
++                         FILE* output_file, unsigned long* first_address)
 +{
-+    unsigned long load_address = 0x0280;
-+    int add_run_command = 0;
-+    const char* input_name = NULL;
-+    const char* output_name = NULL;
-+    FILE* input_file;
-+    FILE* output_file = stdout;
++    char file_name[FILENAME_MAX];
++    const char* address_part = strrchr (argument, '@');
++    unsigned long load_address = DEFAULT_ADDRESS;
 +    unsigned long current_address;
++    size_t name_length;
++    FILE* input_file;
 +    int current_byte;
-+    int argument_index;
 +    char* parse_end;
 +
-+    for (argument_index = 1; argument_index < argc; ++argument_index) {
-+        const char* argument = argv[argument_index];
-+        if (strcmp (argument, "-a") == 0 && argument_index + 1 < argc) {
-+            load_address = strtoul (argv[++argument_index], &parse_end, 16);
-+            if (*parse_end != '\0' || load_address > 0xFFFF) {
-+                usage (argv[0]);
-+            }
-+        } else if (strcmp (argument, "-r") == 0) {
-+            add_run_command = 1;
-+        } else if (argument[0] == '-') {
-+            usage (argv[0]);
-+        } else if (input_name == NULL) {
-+            input_name = argument;
-+        } else if (output_name == NULL) {
-+            output_name = argument;
-+        } else {
-+            usage (argv[0]);
++    if (address_part != NULL) {
++        load_address = strtoul (address_part + 1, &parse_end, 16);
++        if (address_part[1] == '\0' || *parse_end != '\0' || load_address > 0xFFFF) {
++            fprintf (stderr, "%s: invalid address in '%s'\n", program_name, argument);
++            return -1;
 +        }
++        name_length = (size_t) (address_part - argument);
++    } else {
++        if (!is_first_file) {
++            fprintf (stderr, "%s: '%s' needs a load address (file@address)\n",
++                     program_name, argument);
++            return -1;
++        }
++        name_length = strlen (argument);
 +    }
-+    if (input_name == NULL) {
-+        usage (argv[0]);
++    if (name_length == 0 || name_length >= sizeof (file_name)) {
++        usage ();
++    }
++    memcpy (file_name, argument, name_length);
++    file_name[name_length] = '\0';
++
++    if (is_first_file) {
++        *first_address = load_address;
 +    }
 +
-+    input_file = fopen (input_name, "rb");
++    input_file = fopen (file_name, "rb");
 +    if (input_file == NULL) {
-+        perror (input_name);
-+        return EXIT_FAILURE;
-+    }
-+    if (output_name != NULL) {
-+        output_file = fopen (output_name, "w");
-+        if (output_file == NULL) {
-+            perror (output_name);
-+            fclose (input_file);
-+            return EXIT_FAILURE;
-+        }
++        perror (file_name);
++        return -1;
 +    }
 +
 +    current_address = load_address;
 +    while ((current_byte = getc (input_file)) != EOF) {
 +        if (current_address > 0xFFFF) {
-+            fprintf (stderr, "%s: file too large for address %04lX\n",
-+                     input_name, load_address);
-+            return EXIT_FAILURE;
++            fprintf (stderr, "%s: '%s' doesn't fit below $10000\n", program_name, file_name);
++            fclose (input_file);
++            return -1;
 +        }
 +        if ((current_address - load_address) % BYTES_PER_LINE == 0) {
 +            if (current_address != load_address) {
@@ -1242,11 +1594,66 @@ index 0000000..d4c896e
 +    if (current_address != load_address) {
 +        fputc ('\n', output_file);
 +    }
-+    if (add_run_command) {
-+        fprintf (output_file, "%04lXR\n", load_address);
++    fclose (input_file);
++    return 0;
++}
++
++int main (int argc, char* argv[])
++{
++    int add_run_command = 0;
++    const char* output_name = NULL;
++    FILE* output_file = stdout;
++    unsigned long first_address = DEFAULT_ADDRESS;
++    int file_count = 0;
++    int argument_index;
++
++    program_name = argv[0];
++
++    /* Options first */
++    for (argument_index = 1; argument_index < argc; ++argument_index) {
++        const char* argument = argv[argument_index];
++        if (strcmp (argument, "-r") == 0) {
++            add_run_command = 1;
++        } else if (strcmp (argument, "-o") == 0 && argument_index + 1 < argc) {
++            output_name = argv[++argument_index];
++        } else if (argument[0] == '-') {
++            usage ();
++        } else {
++            ++file_count;
++        }
++    }
++    if (file_count == 0) {
++        usage ();
 +    }
 +
-+    fclose (input_file);
++    if (output_name != NULL) {
++        output_file = fopen (output_name, "w");
++        if (output_file == NULL) {
++            perror (output_name);
++            return EXIT_FAILURE;
++        }
++    }
++
++    file_count = 0;
++    for (argument_index = 1; argument_index < argc; ++argument_index) {
++        const char* argument = argv[argument_index];
++        if (strcmp (argument, "-o") == 0) {
++            ++argument_index;
++        } else if (argument[0] != '-') {
++            if (convert_file (argument, file_count == 0, output_file, &first_address) != 0) {
++                if (output_file != stdout) {
++                    fclose (output_file);
++                }
++                return EXIT_FAILURE;
++            }
++            ++file_count;
++        }
++    }
++
++    if (add_run_command) {
++        fprintf (output_file, "%04lXR\n", first_address);
++    }
++
 +    if (output_file != stdout && fclose (output_file) != 0) {
 +        perror (output_name);
 +        return EXIT_FAILURE;

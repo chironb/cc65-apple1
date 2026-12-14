@@ -1,20 +1,22 @@
-From 6f4decd482dd9753c4778d8eb313f9887984c3c6 Mon Sep 17 00:00:00 2001
+From 55a49644ec08b8635f10fadc5bda3bf8a2c3e8d6 Mon Sep 17 00:00:00 2001
 From: Chiron Bramberger <chiron@bramberger.com>
 Date: Mon, 14 Dec 2026 00:17:16 -0500
 Subject: [PATCH 3/5] apple1: bin2woz, to load programs through the Woz Monitor
 
-Converts a binary into the 'ADDR: XX XX ...' lines that the Woz Monitor
+Converts binaries into the 'ADDR: XX XX ...' lines that the Woz Monitor
 stores, so a program can be sent over a serial interface or pasted into
-an emulator. -r adds the command that runs it.
+an emulator. Several files can be given, each with its own load
+address (name@ADDR), for the configs that write more than one file.
+-r adds the command that runs the program.
 
 Co-authored-by: Claude <noreply@anthropic.com>
 ---
  .gitignore            |   1 +
  util/.gitignore       |   1 +
- util/Makefile         |   7 ++-
- util/apple1/Makefile  |  44 +++++++++++++++++
- util/apple1/bin2woz.c | 109 ++++++++++++++++++++++++++++++++++++++++++
- 5 files changed, 160 insertions(+), 2 deletions(-)
+ util/Makefile         |   7 +-
+ util/apple1/Makefile  |  44 +++++++++++
+ util/apple1/bin2woz.c | 167 ++++++++++++++++++++++++++++++++++++++++++
+ 5 files changed, 218 insertions(+), 2 deletions(-)
  create mode 100644 util/apple1/Makefile
  create mode 100644 util/apple1/bin2woz.c
 
@@ -120,22 +122,27 @@ index 0000000..15d49bd
 +install zip:
 diff --git a/util/apple1/bin2woz.c b/util/apple1/bin2woz.c
 new file mode 100644
-index 0000000..d4c896e
+index 0000000..a1fd14d
 --- /dev/null
 +++ b/util/apple1/bin2woz.c
-@@ -0,0 +1,109 @@
+@@ -0,0 +1,167 @@
 +/*
-+** bin2woz - convert a binary file into Woz Monitor input for the Apple-1.
++** bin2woz - convert binary files into Woz Monitor input for the Apple-1.
 +**
 +** The Woz Monitor stores bytes that are typed as "ADDR: XX XX XX ...". So the
 +** output of this program can be sent to an Apple-1 over a serial interface,
-+** or pasted into an emulator, to load the program. With -r, it ends with the
++** or pasted into an emulator, to load a program. With -r, it ends with the
 +** "R" command that starts the program.
 +**
-+** Usage: bin2woz [-a address] [-r] input.bin [output.txt]
++** Usage: bin2woz [-r] [-o output.txt] input.bin[@address] ...
 +**
-+** The address is the load address of the program, in hex; it defaults to
-+** 0280, where programs built with the cc65 apple1 target start.
++** Each address is the load address of its file, in hex. It defaults to 0280,
++** where programs built with the cc65 apple1 target start, for the first file;
++** later files need one. A program built with apple1-8k-e000.cfg, for example:
++**
++**     bin2woz -r game.bin game.bin.e000@E000 > game.txt
++**
++** The program is started at the address of the first file.
 +*/
 +
 +#include <stdio.h>
@@ -143,72 +150,70 @@ index 0000000..d4c896e
 +#include <string.h>
 +
 +#define BYTES_PER_LINE  8
++#define DEFAULT_ADDRESS 0x0280UL
 +
-+static void usage (const char* program_name)
++static const char* program_name;
++
++static void usage (void)
 +{
-+    fprintf (stderr, "Usage: %s [-a address] [-r] input.bin [output.txt]\n"
-+                     "  -a address  load address in hex (default 0280)\n"
-+                     "  -r          add the command that runs the program\n",
++    fprintf (stderr, "Usage: %s [-r] [-o output.txt] input.bin[@address] ...\n"
++                     "  -r          add the command that runs the program\n"
++                     "  -o file     write to file instead of standard output\n"
++                     "  @address    load address in hex (default 0280 for the first file)\n",
 +             program_name);
 +    exit (EXIT_FAILURE);
 +}
 +
-+int main (int argc, char* argv[])
++/* Write one file as Woz Monitor input. Returns 0 on success. */
++static int convert_file (const char* argument, int is_first_file,
++                         FILE* output_file, unsigned long* first_address)
 +{
-+    unsigned long load_address = 0x0280;
-+    int add_run_command = 0;
-+    const char* input_name = NULL;
-+    const char* output_name = NULL;
-+    FILE* input_file;
-+    FILE* output_file = stdout;
++    char file_name[FILENAME_MAX];
++    const char* address_part = strrchr (argument, '@');
++    unsigned long load_address = DEFAULT_ADDRESS;
 +    unsigned long current_address;
++    size_t name_length;
++    FILE* input_file;
 +    int current_byte;
-+    int argument_index;
 +    char* parse_end;
 +
-+    for (argument_index = 1; argument_index < argc; ++argument_index) {
-+        const char* argument = argv[argument_index];
-+        if (strcmp (argument, "-a") == 0 && argument_index + 1 < argc) {
-+            load_address = strtoul (argv[++argument_index], &parse_end, 16);
-+            if (*parse_end != '\0' || load_address > 0xFFFF) {
-+                usage (argv[0]);
-+            }
-+        } else if (strcmp (argument, "-r") == 0) {
-+            add_run_command = 1;
-+        } else if (argument[0] == '-') {
-+            usage (argv[0]);
-+        } else if (input_name == NULL) {
-+            input_name = argument;
-+        } else if (output_name == NULL) {
-+            output_name = argument;
-+        } else {
-+            usage (argv[0]);
++    if (address_part != NULL) {
++        load_address = strtoul (address_part + 1, &parse_end, 16);
++        if (address_part[1] == '\0' || *parse_end != '\0' || load_address > 0xFFFF) {
++            fprintf (stderr, "%s: invalid address in '%s'\n", program_name, argument);
++            return -1;
 +        }
++        name_length = (size_t) (address_part - argument);
++    } else {
++        if (!is_first_file) {
++            fprintf (stderr, "%s: '%s' needs a load address (file@address)\n",
++                     program_name, argument);
++            return -1;
++        }
++        name_length = strlen (argument);
 +    }
-+    if (input_name == NULL) {
-+        usage (argv[0]);
++    if (name_length == 0 || name_length >= sizeof (file_name)) {
++        usage ();
++    }
++    memcpy (file_name, argument, name_length);
++    file_name[name_length] = '\0';
++
++    if (is_first_file) {
++        *first_address = load_address;
 +    }
 +
-+    input_file = fopen (input_name, "rb");
++    input_file = fopen (file_name, "rb");
 +    if (input_file == NULL) {
-+        perror (input_name);
-+        return EXIT_FAILURE;
-+    }
-+    if (output_name != NULL) {
-+        output_file = fopen (output_name, "w");
-+        if (output_file == NULL) {
-+            perror (output_name);
-+            fclose (input_file);
-+            return EXIT_FAILURE;
-+        }
++        perror (file_name);
++        return -1;
 +    }
 +
 +    current_address = load_address;
 +    while ((current_byte = getc (input_file)) != EOF) {
 +        if (current_address > 0xFFFF) {
-+            fprintf (stderr, "%s: file too large for address %04lX\n",
-+                     input_name, load_address);
-+            return EXIT_FAILURE;
++            fprintf (stderr, "%s: '%s' doesn't fit below $10000\n", program_name, file_name);
++            fclose (input_file);
++            return -1;
 +        }
 +        if ((current_address - load_address) % BYTES_PER_LINE == 0) {
 +            if (current_address != load_address) {
@@ -222,11 +227,66 @@ index 0000000..d4c896e
 +    if (current_address != load_address) {
 +        fputc ('\n', output_file);
 +    }
-+    if (add_run_command) {
-+        fprintf (output_file, "%04lXR\n", load_address);
++    fclose (input_file);
++    return 0;
++}
++
++int main (int argc, char* argv[])
++{
++    int add_run_command = 0;
++    const char* output_name = NULL;
++    FILE* output_file = stdout;
++    unsigned long first_address = DEFAULT_ADDRESS;
++    int file_count = 0;
++    int argument_index;
++
++    program_name = argv[0];
++
++    /* Options first */
++    for (argument_index = 1; argument_index < argc; ++argument_index) {
++        const char* argument = argv[argument_index];
++        if (strcmp (argument, "-r") == 0) {
++            add_run_command = 1;
++        } else if (strcmp (argument, "-o") == 0 && argument_index + 1 < argc) {
++            output_name = argv[++argument_index];
++        } else if (argument[0] == '-') {
++            usage ();
++        } else {
++            ++file_count;
++        }
++    }
++    if (file_count == 0) {
++        usage ();
 +    }
 +
-+    fclose (input_file);
++    if (output_name != NULL) {
++        output_file = fopen (output_name, "w");
++        if (output_file == NULL) {
++            perror (output_name);
++            return EXIT_FAILURE;
++        }
++    }
++
++    file_count = 0;
++    for (argument_index = 1; argument_index < argc; ++argument_index) {
++        const char* argument = argv[argument_index];
++        if (strcmp (argument, "-o") == 0) {
++            ++argument_index;
++        } else if (argument[0] != '-') {
++            if (convert_file (argument, file_count == 0, output_file, &first_address) != 0) {
++                if (output_file != stdout) {
++                    fclose (output_file);
++                }
++                return EXIT_FAILURE;
++            }
++            ++file_count;
++        }
++    }
++
++    if (add_run_command) {
++        fprintf (output_file, "%04lXR\n", first_address);
++    }
++
 +    if (output_file != stdout && fclose (output_file) != 0) {
 +        perror (output_name);
 +        return EXIT_FAILURE;

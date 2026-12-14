@@ -14,10 +14,13 @@ and a build recipe.
 
 ## What the patch adds
 
-- **A new target, `apple1`,** which defines `__APPLE1__` and uses plain ASCII.
+- **A new target, `apple1`,** which defines `__APPLE1__` and uses ASCII, with
+  `'\n'` and `'\r'` swapped as on the Commodore targets. The Apple-1 display
+  starts a new line on a carriage return (CR), so `"...\n"` strings are stored
+  with CR at the end, the way the hardware wants them.
 - **Output through the Woz Monitor's ECHO routine.** The Apple-1 display shows only
   the 64 upper case characters of its Signetics 2513 character generator and acts
-  only on carriage return. So `'\n'` starts a new line, `'\r'` is ignored (so
+  only on carriage return. So `'\n'` (CR) starts a new line, `'\r'` is ignored (so
   `"\r\n"` also gives one new line), and lower case letters are shown in upper
   case.
 - **Line input like the Woz Monitor's.** `stdin` (`fgets()`, `scanf()`, ...)
@@ -33,12 +36,16 @@ and a build recipe.
 - **Startup and exit:** programs load at `$0280`, are started with `280R`, start
   their output on a new line (past the monitor's `0280: A2`), and return to the
   monitor's `\` prompt when they end.
-- **A linker config, `cfg/apple1.cfg`,** for the 4K machine by default. Link with
-  `-D __HIMEM__=0x2000` for 8K or `-D __HIMEM__=0x8000` for a 32K Replica 1. If a
+- **A linker config for each usual RAM layout** (see the table below). If a
   program and its stack don't fit, the linker says so.
 - **`bin2woz`** (in `util/apple1`), which turns a program into the
   `0280: A2 FF 9A D8 ...` lines the Woz Monitor stores, ready to send over a
-  serial interface or paste into an emulator. `-r` adds the `280R` that starts it.
+  serial interface or paste into an emulator. It takes several files, each with
+  its own load address (`game.bin.e000@E000`). `-r` adds the `280R` that starts
+  the program.
+- **`apple1_upper_charmap.h`** (and `apple1_upper_charmap.inc` for assembly), an
+  opt-in header that stores a program's strings and character constants in
+  upper case, as the Apple-1's display and keyboard use them. See below.
 - **`apple1.h`** with the PIA registers (`KBD`, `KBDCR`, `DSP`, `DSPCR`) and the
   RETURN, ESC and rubout key codes.
 - **Samples, target tests and documentation:** a new `doc/apple1.sgml` page and
@@ -50,12 +57,57 @@ The patch adds files and list entries only; no existing target's code changes.
 
 ```
 cl65 -t apple1 -O hello.c -o hello.bin
-bin2woz -r hello.bin hello.txt
+bin2woz -r -o hello.txt hello.bin
 ```
 
 Send `hello.txt` to the Apple-1 through its serial interface, or paste it into an
 emulator's Woz Monitor. The monitor stores the bytes, then `280R` runs the
 program.
+
+### Memory configurations
+
+Pick the one that matches the machine's RAM with `-C`:
+
+| Config | RAM | C stack | Notes |
+|--------|-----|---------|-------|
+| `apple1.cfg` (default) | 4K at `$0000` | 128 bytes | the Apple-1 as sold |
+| `apple1-8k.cfg` | 8K at `$0000` | 128 bytes | |
+| `apple1-8k-e000.cfg` | 4K at `$0000` + 4K at `$E000` | 128 bytes | the other layout Apple sold; code goes in the `$E000` bank |
+| `apple1-32k.cfg` | 32K at `$0000` | 1K | Replica 1 |
+
+The 4K + 4K layout writes two files: the one you name with `-o`, for `$0280`,
+and the same name with `.e000` added, for `$E000`. Give both to `bin2woz`:
+
+```
+cl65 -t apple1 -C apple1-8k-e000.cfg -O game.c -o game.bin
+bin2woz -r -o game.txt game.bin game.bin.e000@E000
+```
+
+Both 8K layouts have the same room for a program, so one that fits either
+fits the other. The stack size can be changed with `-D __STACKSIZE__=0x100`,
+and in the single-bank configs the top of RAM with `-D __HIMEM__=0x6000`.
+
+### Upper case text and older Apple-1 programs
+
+By default lower case stays lower case in memory, because the C library needs
+it (`printf()` tells `%x` from `%X`), and the console functions show it in
+upper case. Programs written for the older Apple-1 cc65 hacks often print
+through the monitor's ECHO routine themselves, or compare keys from the
+keyboard (which sends only upper case) with lower case constants like `'y'`.
+For those, add one line after the other includes:
+
+```c
+#include <apple1_upper_charmap.h>
+```
+
+Then every string and character constant in that file is stored in upper case.
+The catch: the letters in `printf()` and `scanf()` format strings change too
+(`%d` becomes `%D`), so use it only in files that don't pass format strings to
+the library.
+
+The 128-byte stack default was measured, not guessed: a full text adventure
+written for an older Apple-1 cc65 hack built with this one added line, played
+through on all four configs, and never used more than 96 bytes of C stack.
 
 ### Fitting into 4K
 
@@ -68,8 +120,8 @@ tests:
 | `printf()` with integers, plus `fgets()` | 2.9K (fits 4K) |
 | `printf()` with `long`, `fgets()`, `uname()` | 3.4K (needs 8K) |
 
-Prefer `puts()` and `cputs()` over `printf()` on a 4K machine, and use
-`__HIMEM__` when there's more RAM.
+Prefer `puts()` and `cputs()` over `printf()` on a 4K machine, and use a
+bigger config when there's more RAM.
 
 ## Getting a Windows build
 
@@ -101,7 +153,7 @@ request), use `git am ../patches/*.patch` instead of `git apply`.
 
 `tests/` holds a small Apple-1 emulator (`apple1emu.py`, built on the
 [py65](https://github.com/mnaberez/py65) 6502 core). It runs the real Woz Monitor
-ROM with RAM from `$0000`, the 6820 PIA for the keyboard and display, and a 40×24
+ROM with RAM from `$0000` (and optionally at `$E000`), the 6820 PIA for the keyboard and display, and a 40×24
 terminal that, like the real one, shows only the 64 characters of the 2513
 (`~` marks a lower case letter that slipped through) and ignores control codes
 other than CR.
@@ -112,11 +164,13 @@ line. Then it presses keys and checks the screen:
 
 | Test | What it covers | Result |
 |------|----------------|--------|
-| printf, uname, fgets, cgetc (8K) | printf with `int`, hex and `long`; upper case output; `screensize()`; `uname()`; `fgets()` with a rubout (`WOZ_NIAK` → `WONIAK`); `cgetc()`; `kbhit()` | pass |
+| printf, uname, fgets, cgetc (`apple1-8k.cfg`) | printf with `int`, hex and `long`; upper case output; `screensize()`; `uname()`; `fgets()` with a rubout (`WOZ_NIAK` → `WONIAK`); `cgetc()`; `kbhit()` | pass |
 | Return to the monitor | the `\` prompt after the program ends | pass |
+| 4K + 4K (`apple1-8k-e000.cfg`) | the same program split across `$0280` and `$E000`, loaded as two files | pass |
 | 4K link check | the linker refuses a program that doesn't fit | pass |
-| 4K machine | printf and `fgets()` on a stock 4K Apple-1 | pass |
-| Input (32K Replica 1) | `cprintf()` and `cputs()` with `"\r\n"`, `scanf()`, ESC cancelling a line, CTRL-D as end of file | pass |
+| 4K machine (`apple1.cfg`) | printf and `fgets()` on a stock 4K Apple-1 | pass |
+| Input (`apple1-32k.cfg`, Replica 1) | `cprintf()` and `cputs()` with `"\r\n"`, `scanf()`, ESC cancelling a line, CTRL-D as end of file | pass |
+| Upper case charmap | `apple1_upper_charmap.h`: a string written straight to the display PIA comes out right; `key == 'y'` matches the Y key | pass |
 | puts only | the smallest program | pass |
 
 Also run in the emulator: the `checkversion` sample and the `minimal`,

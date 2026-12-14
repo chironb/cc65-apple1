@@ -1,4 +1,4 @@
-From bf3c7289f510daaaee9d744482d1f13998737b11 Mon Sep 17 00:00:00 2001
+From 1df6c5948c2bdc75574b137aeab30fb02c6c2cbb Mon Sep 17 00:00:00 2001
 From: Chiron Bramberger <chiron@bramberger.com>
 Date: Mon, 14 Dec 2026 00:17:16 -0500
 Subject: [PATCH 4/5] apple1: build the samples and target tests that fit in 4K

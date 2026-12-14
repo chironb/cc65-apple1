@@ -101,10 +101,12 @@ jobs:
 
             ```
             bin\cl65 -t apple1 -O hello.c -o hello.bin
-            bin\bin2woz -r hello.bin hello.txt
+            bin\bin2woz -r -o hello.txt hello.bin
             ```
 
             Send or paste `hello.txt` into the Woz Monitor; it loads the program at $0280 and starts it.
+
+            For more RAM, link with `-C apple1-8k.cfg`, `-C apple1-32k.cfg` (Replica 1) or `-C apple1-8k-e000.cfg` (4K at $0000 plus 4K at $E000; load both output files, see the README).
 
             Built from cc65 commit `${{ env.CC65_REF }}` with `cc65-apple1.patch` applied. See the README for details.
           files: |

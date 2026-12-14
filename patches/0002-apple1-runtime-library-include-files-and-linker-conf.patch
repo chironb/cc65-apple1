@@ -1,11 +1,11 @@
-From f08b3c57da3b6b813a5d0712561c6abbcfa49e80 Mon Sep 17 00:00:00 2001
+From 29e2b1d151dc2e6f93362aae2f3a75b2786f1218 Mon Sep 17 00:00:00 2001
 From: Chiron Bramberger <chiron@bramberger.com>
 Date: Mon, 14 Dec 2026 00:17:16 -0500
-Subject: [PATCH 2/5] apple1: runtime library, include files and linker config
+Subject: [PATCH 2/5] apple1: runtime library, include files and linker configs
 
 - Output goes through the Woz Monitor's ECHO routine. The display shows
-  only upper case and acts only on CR, so '\n' starts a new line, '\r'
-  is ignored and lower case letters are shown in upper case.
+  only upper case and acts only on CR, so '\n' (CR) starts a new line,
+  '\r' is ignored and lower case letters are shown in upper case.
 - stdin is read a line at a time like the Woz Monitor does it: echo,
   '_' rubs out, ESC cancels, RETURN ends the line, CTRL-D at the start
   of a line is the end of file. The line is kept in the monitor's input
@@ -13,31 +13,48 @@ Subject: [PATCH 2/5] apple1: runtime library, include files and linker config
 - cgetc(), kbhit(), cputc(), cputs() (without cputsxy(), since the
   display can't position the cursor), screensize() and uname().
 - Programs load at $0280, are started with 280R and return to the
-  monitor's prompt. cfg/apple1.cfg is for 4K; __HIMEM__ selects more.
+  monitor's prompt.
+- Linker configs for the usual RAM layouts: apple1.cfg (4K, the
+  default), apple1-8k.cfg, apple1-8k-e000.cfg (4K at $0000 and 4K at
+  $E000, code in the upper bank, written to a second file) and
+  apple1-32k.cfg (Replica 1).
+- apple1_upper_charmap.h/.inc, an opt-in charmap that stores a
+  program's strings and character constants in upper case, as the
+  hardware uses them.
 
 Co-authored-by: Claude <noreply@anthropic.com>
 ---
- asminc/apple1.inc        |  35 +++++++++++
- cfg/apple1.cfg           |  39 +++++++++++++
- include/apple1.h         |  63 ++++++++++++++++++++
- include/target.h         |   4 +-
- libsrc/Makefile          |   1 +
- libsrc/apple1/_scrsize.s |  13 +++++
- libsrc/apple1/cgetc.s    |  20 +++++++
- libsrc/apple1/cputc.s    |  34 +++++++++++
- libsrc/apple1/cputs.s    |  27 +++++++++
- libsrc/apple1/crt0.s     |  54 +++++++++++++++++
- libsrc/apple1/ctype.s    |   5 ++
- libsrc/apple1/kbhit.s    |  18 ++++++
- libsrc/apple1/mainargs.s |  21 +++++++
- libsrc/apple1/oserror.s  |  18 ++++++
- libsrc/apple1/read.s     | 123 +++++++++++++++++++++++++++++++++++++++
- libsrc/apple1/sysuname.s |  34 +++++++++++
- libsrc/apple1/write.s    |  41 +++++++++++++
- 17 files changed, 549 insertions(+), 1 deletion(-)
+ asminc/apple1.inc               |  35 +++++++++
+ asminc/apple1_upper_charmap.inc |  59 +++++++++++++++
+ cfg/apple1-32k.cfg              |  38 ++++++++++
+ cfg/apple1-8k-e000.cfg          |  43 +++++++++++
+ cfg/apple1-8k.cfg               |  37 ++++++++++
+ cfg/apple1.cfg                  |  39 ++++++++++
+ include/apple1.h                |  63 +++++++++++++++++
+ include/apple1_upper_charmap.h  |  70 ++++++++++++++++++
+ include/target.h                |   4 +-
+ libsrc/Makefile                 |   1 +
+ libsrc/apple1/_scrsize.s        |  13 ++++
+ libsrc/apple1/cgetc.s           |  20 ++++++
+ libsrc/apple1/cputc.s           |  31 ++++++++
+ libsrc/apple1/cputs.s           |  27 +++++++
+ libsrc/apple1/crt0.s            |  54 ++++++++++++++
+ libsrc/apple1/ctype.s           |   5 ++
+ libsrc/apple1/kbhit.s           |  18 +++++
+ libsrc/apple1/mainargs.s        |  21 ++++++
+ libsrc/apple1/oserror.s         |  18 +++++
+ libsrc/apple1/read.s            | 122 ++++++++++++++++++++++++++++++++
+ libsrc/apple1/sysuname.s        |  34 +++++++++
+ libsrc/apple1/write.s           |  41 +++++++++++
+ 22 files changed, 792 insertions(+), 1 deletion(-)
  create mode 100644 asminc/apple1.inc
+ create mode 100644 asminc/apple1_upper_charmap.inc
+ create mode 100644 cfg/apple1-32k.cfg
+ create mode 100644 cfg/apple1-8k-e000.cfg
+ create mode 100644 cfg/apple1-8k.cfg
  create mode 100644 cfg/apple1.cfg
  create mode 100644 include/apple1.h
+ create mode 100644 include/apple1_upper_charmap.h
  create mode 100644 libsrc/apple1/_scrsize.s
  create mode 100644 libsrc/apple1/cgetc.s
  create mode 100644 libsrc/apple1/cputc.s
@@ -92,24 +109,225 @@ index 0000000..8baf2ee
 +KEY_CR          = $0D           ; RETURN
 +KEY_ESC         = $1B           ; ESC, cancels a line
 +KEY_RUBOUT      = $5F           ; "_", the monitor's rubout key
-diff --git a/cfg/apple1.cfg b/cfg/apple1.cfg
+diff --git a/asminc/apple1_upper_charmap.inc b/asminc/apple1_upper_charmap.inc
 new file mode 100644
-index 0000000..de8edf3
+index 0000000..f0fbf93
 --- /dev/null
-+++ b/cfg/apple1.cfg
-@@ -0,0 +1,39 @@
-+# Linker configuration for the Apple-1.
++++ b/asminc/apple1_upper_charmap.inc
+@@ -0,0 +1,59 @@
++;/*****************************************************************************/
++;/*                                                                           */
++;/*                          apple1_upper_charmap.inc                         */
++;/*                                                                           */
++;/*     Apple-1 upper case string mapping (ISO-8859-1 -> upper case ASCII)    */
++;/*                                                                           */
++;/*                                                                           */
++;/* 2026-12-14, Chiron Bramberger                                             */
++;/*                                                                           */
++;/* This software is provided "as-is", without any expressed or implied       */
++;/* warranty.  In no event will the authors be held liable for any damages    */
++;/* arising from the use of this software.                                    */
++;/*                                                                           */
++;/* Permission is granted to anyone to use this software for any purpose,     */
++;/* including commercial applications, and to alter it and redistribute it    */
++;/* freely, subject to the following restrictions:                            */
++;/*                                                                           */
++;/* 1. The origin of this software must not be misrepresented; you must not   */
++;/*    claim that you wrote the original software. If you use this software   */
++;/*    in a product, an acknowledgment in the product documentation would be  */
++;/*    appreciated, but is not required.                                      */
++;/* 2. Altered source versions must be plainly marked as such, and must not   */
++;/*    be misrepresented as being the original software.                      */
++;/* 3. This notice must not be removed or altered from any source             */
++;/*    distribution.                                                          */
++;/*                                                                           */
++;/*****************************************************************************/
++;
++; The Apple-1 shows only upper case letters, and its keyboard sends only upper
++; case letters. Including this file turns the lower case letters of strings
++; and character constants into upper case.
++;
++
++.charmap $61, $41
++.charmap $62, $42
++.charmap $63, $43
++.charmap $64, $44
++.charmap $65, $45
++.charmap $66, $46
++.charmap $67, $47
++.charmap $68, $48
++.charmap $69, $49
++.charmap $6A, $4A
++.charmap $6B, $4B
++.charmap $6C, $4C
++.charmap $6D, $4D
++.charmap $6E, $4E
++.charmap $6F, $4F
++.charmap $70, $50
++.charmap $71, $51
++.charmap $72, $52
++.charmap $73, $53
++.charmap $74, $54
++.charmap $75, $55
++.charmap $76, $56
++.charmap $77, $57
++.charmap $78, $58
++.charmap $79, $59
++.charmap $7A, $5A
+diff --git a/cfg/apple1-32k.cfg b/cfg/apple1-32k.cfg
+new file mode 100644
+index 0000000..c61f0ff
+--- /dev/null
++++ b/cfg/apple1-32k.cfg
+@@ -0,0 +1,38 @@
++# Linker configuration for the Apple-1 with 32K of RAM from $0000 to $7FFF,
++# such as the Replica 1.
 +#
 +# Programs load at $0280, just above the Woz Monitor's input buffer, and are
-+# started from the monitor with 280R. The default is the 4K machine; for more
-+# RAM from $0000 up, link with -D __HIMEM__=..., for example
-+# -D __HIMEM__=0x2000 for 8K or -D __HIMEM__=0x8000 for a 32K Replica 1.
++# started from the monitor with 280R.
 +
 +FEATURES {
 +    STARTADDRESS: default = $0280;
 +}
 +SYMBOLS {
-+    __STACKSIZE__: type = weak, value = $0100; # 256 byte stack
++    __STACKSIZE__: type = weak, value = $0400; # 1K stack
++    __HIMEM__:     type = weak, value = $8000; # 32K RAM
++}
++MEMORY {
++    # The Woz Monitor uses $24 - $2B and the IRQ/BRK vector points to $0000
++    ZP:   file = "", define = yes, start = $0002, size = $001A;
++    MAIN: file = %O, define = yes, start = %S,    size = __HIMEM__ - __STACKSIZE__ - %S;
++}
++SEGMENTS {
++    ZEROPAGE: load = ZP,   type = zp;
++    STARTUP:  load = MAIN, type = ro;
++    LOWCODE:  load = MAIN, type = ro,  optional = yes;
++    ONCE:     load = MAIN, type = ro,  optional = yes;
++    CODE:     load = MAIN, type = ro;
++    RODATA:   load = MAIN, type = ro;
++    DATA:     load = MAIN, type = rw;
++    BSS:      load = MAIN, type = bss, define = yes;
++}
++FEATURES {
++    CONDES: type    = constructor,
++            label   = __CONSTRUCTOR_TABLE__,
++            count   = __CONSTRUCTOR_COUNT__,
++            segment = ONCE;
++    CONDES: type    = destructor,
++            label   = __DESTRUCTOR_TABLE__,
++            count   = __DESTRUCTOR_COUNT__,
++            segment = RODATA;
++}
+diff --git a/cfg/apple1-8k-e000.cfg b/cfg/apple1-8k-e000.cfg
+new file mode 100644
+index 0000000..4e13637
+--- /dev/null
++++ b/cfg/apple1-8k-e000.cfg
+@@ -0,0 +1,43 @@
++# Linker configuration for the Apple-1 with 8K of RAM in two banks: 4K from
++# $0000 to $0FFF, and 4K from $E000 to $EFFF (where Apple-1 BASIC is loaded).
++#
++# The program's code goes into the upper bank; everything else, and the C
++# stack, stays in the lower one. ld65 writes two files: the one named with -o,
++# for $0280, and the same name plus ".e000", for $E000. Load both, then start
++# the program with 280R. For example:
++#
++#     cl65 -t apple1 -C apple1-8k-e000.cfg -o game.bin game.c
++#     bin2woz -r game.bin game.bin.e000@E000 > game.txt
++
++FEATURES {
++    STARTADDRESS: default = $0280;
++}
++SYMBOLS {
++    __STACKSIZE__: type = weak, value = $0080; # 128 byte stack
++}
++MEMORY {
++    # The Woz Monitor uses $24 - $2B and the IRQ/BRK vector points to $0000
++    ZP:   file = "", define = yes, start = $0002, size = $001A;
++    MAIN: file = %O, define = yes, start = %S,    size = $1000 - __STACKSIZE__ - %S;
++    HIGH: file = "%O.e000",          start = $E000, size = $1000;
++}
++SEGMENTS {
++    ZEROPAGE: load = ZP,   type = zp;
++    STARTUP:  load = MAIN, type = ro;
++    LOWCODE:  load = MAIN, type = ro,  optional = yes;
++    ONCE:     load = MAIN, type = ro,  optional = yes;
++    CODE:     load = HIGH, type = ro;
++    RODATA:   load = MAIN, type = ro;
++    DATA:     load = MAIN, type = rw;
++    BSS:      load = MAIN, type = bss, define = yes;
++}
++FEATURES {
++    CONDES: type    = constructor,
++            label   = __CONSTRUCTOR_TABLE__,
++            count   = __CONSTRUCTOR_COUNT__,
++            segment = ONCE;
++    CONDES: type    = destructor,
++            label   = __DESTRUCTOR_TABLE__,
++            count   = __DESTRUCTOR_COUNT__,
++            segment = RODATA;
++}
+diff --git a/cfg/apple1-8k.cfg b/cfg/apple1-8k.cfg
+new file mode 100644
+index 0000000..4707fe3
+--- /dev/null
++++ b/cfg/apple1-8k.cfg
+@@ -0,0 +1,37 @@
++# Linker configuration for the Apple-1 with 8K of RAM from $0000 to $1FFF.
++#
++# Programs load at $0280, just above the Woz Monitor's input buffer, and are
++# started from the monitor with 280R.
++
++FEATURES {
++    STARTADDRESS: default = $0280;
++}
++SYMBOLS {
++    __STACKSIZE__: type = weak, value = $0080; # 128 byte stack
++    __HIMEM__:     type = weak, value = $2000; # 8K RAM
++}
++MEMORY {
++    # The Woz Monitor uses $24 - $2B and the IRQ/BRK vector points to $0000
++    ZP:   file = "", define = yes, start = $0002, size = $001A;
++    MAIN: file = %O, define = yes, start = %S,    size = __HIMEM__ - __STACKSIZE__ - %S;
++}
++SEGMENTS {
++    ZEROPAGE: load = ZP,   type = zp;
++    STARTUP:  load = MAIN, type = ro;
++    LOWCODE:  load = MAIN, type = ro,  optional = yes;
++    ONCE:     load = MAIN, type = ro,  optional = yes;
++    CODE:     load = MAIN, type = ro;
++    RODATA:   load = MAIN, type = ro;
++    DATA:     load = MAIN, type = rw;
++    BSS:      load = MAIN, type = bss, define = yes;
++}
++FEATURES {
++    CONDES: type    = constructor,
++            label   = __CONSTRUCTOR_TABLE__,
++            count   = __CONSTRUCTOR_COUNT__,
++            segment = ONCE;
++    CONDES: type    = destructor,
++            label   = __DESTRUCTOR_TABLE__,
++            count   = __DESTRUCTOR_COUNT__,
++            segment = RODATA;
++}
+diff --git a/cfg/apple1.cfg b/cfg/apple1.cfg
+new file mode 100644
+index 0000000..a91126e
+--- /dev/null
++++ b/cfg/apple1.cfg
+@@ -0,0 +1,39 @@
++# Linker configuration for the Apple-1 with 4K of RAM from $0000 to $0FFF.
++#
++# Programs load at $0280, just above the Woz Monitor's input buffer, and are
++# started from the monitor with 280R. For other RAM layouts, use
++# apple1-8k.cfg (8K from $0000), apple1-8k-e000.cfg (4K from $0000 and 4K
++# from $E000) or apple1-32k.cfg (32K from $0000, such as the Replica 1).
++
++FEATURES {
++    STARTADDRESS: default = $0280;
++}
++SYMBOLS {
++    __STACKSIZE__: type = weak, value = $0080; # 128 byte stack
 +    __HIMEM__:     type = weak, value = $1000; # 4K RAM
 +}
 +MEMORY {
@@ -206,6 +424,82 @@ index 0000000..d0f2cad
 +
 +/* End of apple1.h */
 +#endif
+diff --git a/include/apple1_upper_charmap.h b/include/apple1_upper_charmap.h
+new file mode 100644
+index 0000000..d9a11ab
+--- /dev/null
++++ b/include/apple1_upper_charmap.h
+@@ -0,0 +1,70 @@
++/*****************************************************************************/
++/*                                                                           */
++/*                           apple1_upper_charmap.h                          */
++/*                                                                           */
++/*     Apple-1 upper case string mapping (ISO-8859-1 -> upper case ASCII)    */
++/*                                                                           */
++/*                                                                           */
++/* 2026-12-14, Chiron Bramberger                                             */
++/*                                                                           */
++/* This software is provided "as-is", without any expressed or implied       */
++/* warranty.  In no event will the authors be held liable for any damages    */
++/* arising from the use of this software.                                    */
++/*                                                                           */
++/* Permission is granted to anyone to use this software for any purpose,     */
++/* including commercial applications, and to alter it and redistribute it    */
++/* freely, subject to the following restrictions:                            */
++/*                                                                           */
++/* 1. The origin of this software must not be misrepresented; you must not   */
++/*    claim that you wrote the original software. If you use this software   */
++/*    in a product, an acknowledgment in the product documentation would be  */
++/*    appreciated, but is not required.                                      */
++/* 2. Altered source versions must be plainly marked as such, and must not   */
++/*    be misrepresented as being the original software.                      */
++/* 3. This notice must not be removed or altered from any source             */
++/*    distribution.                                                          */
++/*                                                                           */
++/*****************************************************************************/
++
++/* The Apple-1 shows only upper case letters, and its keyboard sends only upper
++** case letters. Including this file turns the lower case letters of the
++** program's strings and character constants into upper case, so that
++**
++**     if (key == 'y') puts ("yes");
++**
++** matches the Y key and shows "YES" with the letters already in upper case in
++** memory.
++**
++** Note: this also changes the letters of printf() and scanf() conversions such
++** as %d or %s, which then no longer match the library. Use it only in code
++** that doesn't pass format strings to the library.
++*/
++
++/* No include guard here!  Multiple use in one file might be intentional. */
++
++#pragma charmap (0x61, 0x41)
++#pragma charmap (0x62, 0x42)
++#pragma charmap (0x63, 0x43)
++#pragma charmap (0x64, 0x44)
++#pragma charmap (0x65, 0x45)
++#pragma charmap (0x66, 0x46)
++#pragma charmap (0x67, 0x47)
++#pragma charmap (0x68, 0x48)
++#pragma charmap (0x69, 0x49)
++#pragma charmap (0x6A, 0x4A)
++#pragma charmap (0x6B, 0x4B)
++#pragma charmap (0x6C, 0x4C)
++#pragma charmap (0x6D, 0x4D)
++#pragma charmap (0x6E, 0x4E)
++#pragma charmap (0x6F, 0x4F)
++#pragma charmap (0x70, 0x50)
++#pragma charmap (0x71, 0x51)
++#pragma charmap (0x72, 0x52)
++#pragma charmap (0x73, 0x53)
++#pragma charmap (0x74, 0x54)
++#pragma charmap (0x75, 0x55)
++#pragma charmap (0x76, 0x56)
++#pragma charmap (0x77, 0x57)
++#pragma charmap (0x78, 0x58)
++#pragma charmap (0x79, 0x59)
++#pragma charmap (0x7A, 0x5A)
 diff --git a/include/target.h b/include/target.h
 index bba59f3..55dbbe0 100644
 --- a/include/target.h
@@ -280,16 +574,18 @@ index 0000000..a42adb4
 +.endproc
 diff --git a/libsrc/apple1/cputc.s b/libsrc/apple1/cputc.s
 new file mode 100644
-index 0000000..500c173
+index 0000000..f558e82
 --- /dev/null
 +++ b/libsrc/apple1/cputc.s
-@@ -0,0 +1,34 @@
+@@ -0,0 +1,31 @@
 +;
 +; void __fastcall__ cputc (char c);
 +;
 +; The Apple-1 display shows only upper case letters, digits and punctuation,
-+; and acts only on CR, which starts a new line. So '\n' starts a new line,
-+; '\r' is ignored, and lower case letters are shown in upper case.
++; and acts only on CR, which starts a new line. The compiler already turns
++; '\n' into CR and lower case letters into upper case (and '\r' into $0A);
++; this also covers characters that come from elsewhere at run time: $0A is
++; ignored, and lower case letters are shown in upper case.
 +;
 +; Important note: The implementation of cputs() relies on the cputc() function
 +; not clobbering ptr1. Beware when rewriting or changing this function!
@@ -301,16 +597,11 @@ index 0000000..500c173
 +
 +.proc   _cputc
 +
-+        cmp     #$0A            ; '\n'?
-+        bne     notlf
-+        lda     #KEY_CR         ; New line
-+        jmp     ECHO
-+
-+notlf:  cmp     #$0D            ; '\r'?
++        cmp     #$0A            ; '\r', or a line feed?
 +        beq     done            ; Ignore it, CR already starts a new line
-+        cmp     #'a'
++        cmp     #$61            ; Lower case letter?
 +        bcc     out
-+        cmp     #'z'+1
++        cmp     #$7B
 +        bcs     out
 +        and     #$DF            ; Make it upper case
 +out:    jmp     ECHO            ; Print it, keeps X and Y
@@ -499,18 +790,18 @@ index 0000000..19f39d6
 +.endproc
 diff --git a/libsrc/apple1/read.s b/libsrc/apple1/read.s
 new file mode 100644
-index 0000000..660b784
+index 0000000..767faa0
 --- /dev/null
 +++ b/libsrc/apple1/read.s
-@@ -0,0 +1,123 @@
+@@ -0,0 +1,122 @@
 +;
 +; int __fastcall__ read (int fd, void* buf, unsigned count);
 +;
 +; Reads from the keyboard; the file descriptor is ignored. Input is read a
 +; line at a time, like the Woz Monitor does it: the keys are shown as they are
 +; typed, "_" rubs out the last character, ESC cancels the line, and RETURN
-+; ends it. The line, with a '\n' at its end, is kept in the monitor's input
-+; buffer and handed out from there. CTRL-D at the start of a line is the end
++; ends it. The line, with a CR (which is '\n' on the Apple-1) at its end, is
++; kept in the monitor's input buffer and handed out from there. CTRL-D at the start of a line is the end
 +; of the file.
 +;
 +
@@ -520,7 +811,7 @@ index 0000000..660b784
 +
 +        .include        "apple1.inc"
 +
-+MAXLINE = 126                   ; Characters per line, without the '\n'
++MAXLINE = 126                   ; Characters per line, without the CR
 +
 +.bss
 +
@@ -617,8 +908,7 @@ index 0000000..660b784
 +        jmp     getline
 +
 +eol:    jsr     ECHO            ; New line on the screen
-+        lda     #$0A            ; '\n' for the program
-+        sta     IN,x
++        sta     IN,x            ; CR is '\n' on the Apple-1
 +        inx
 +eof:    stx     linelen
 +        lda     #$00
@@ -668,7 +958,7 @@ index 0000000..d3678a1
 +        .asciiz         "Apple-1"
 diff --git a/libsrc/apple1/write.s b/libsrc/apple1/write.s
 new file mode 100644
-index 0000000..e8afdd8
+index 0000000..de96954
 --- /dev/null
 +++ b/libsrc/apple1/write.s
 @@ -0,0 +1,41 @@
@@ -701,7 +991,7 @@ index 0000000..e8afdd8
 +
 +outch:  ldy     #0
 +        lda     (ptr1),y
-+        jsr     _cputc          ; Print it, translating '\n'
++        jsr     _cputc          ; Print it
 +
 +        inc     ptr1
 +        bne     begin

@@ -2,7 +2,7 @@
 """Minimal Apple-1 emulator for testing cc65 programs.
 
 It runs the real Woz Monitor ROM on the py65 6502 core, with RAM from $0000
-(4K by default), the 6820 PIA for the keyboard and the display, and a
+(4K by default) and optionally 4K at $E000, the 6820 PIA for the keyboard and the display, and a
 40 x 24 terminal. Like the real terminal, it shows only the 64 characters of
 the 2513 character generator ($20-$5F), acts only on CR, and ignores all other
 control codes. Lower case letters, which the real display can't show either,
@@ -18,9 +18,10 @@ KBD, KBDCR, DSP, DSPCR = 0xD010, 0xD011, 0xD012, 0xD013
 
 
 class Apple1Memory:
-    def __init__(self, ramtop, terminal, keys):
+    def __init__(self, ramtop, terminal, keys, e000_bank=False):
         self.m = bytearray(0x10000)
         self.ramtop = ramtop
+        self.e000_bank = e000_bank
         self.terminal = terminal
         self.keys = keys
         self.dspcr = 0
@@ -34,7 +35,7 @@ class Apple1Memory:
     def __getitem__(self, a):
         if isinstance(a, slice):
             return [self[i] for i in range(*a.indices(0x10000))]
-        if a < self.ramtop or a >= 0xFF00:
+        if a < self.ramtop or a >= 0xFF00 or (self.e000_bank and 0xE000 <= a < 0xF000):
             return self.m[a]
         if a == KBDCR:
             return 0x80 if self.keys else 0x00
@@ -52,7 +53,7 @@ class Apple1Memory:
                 self[i] = x
             return
         v &= 0xFF
-        if a < self.ramtop:
+        if a < self.ramtop or (self.e000_bank and 0xE000 <= a < 0xF000):
             self.m[a] = v
         elif a == DSPCR:
             self.dspcr = v
@@ -87,10 +88,10 @@ class Terminal:
 
 
 class Apple1:
-    def __init__(self, ramtop=0x1000):
+    def __init__(self, ramtop=0x1000, e000_bank=False):
         self.terminal = Terminal()
         self.keys = collections.deque()
-        self.mem = Apple1Memory(ramtop, self.terminal, self.keys)
+        self.mem = Apple1Memory(ramtop, self.terminal, self.keys, e000_bank)
         self.cpu = MPU(memory=self.mem)
         self.cpu.pc = 0xFF00
 

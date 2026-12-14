@@ -1,4 +1,4 @@
-From 091ac3fe1e3e6f632bbb455432e1e120551b54c2 Mon Sep 17 00:00:00 2001
+From 4b24f96066d96401464b39a23a71e1207bd796b4 Mon Sep 17 00:00:00 2001
 From: Chiron Bramberger <chiron@bramberger.com>
 Date: Mon, 14 Dec 2026 00:17:16 -0500
 Subject: [PATCH 5/5] apple1: documentation
@@ -6,12 +6,12 @@ Subject: [PATCH 5/5] apple1: documentation
 Co-authored-by: Claude <noreply@anthropic.com>
 ---
  README.md       |   3 +-
- doc/apple1.sgml | 186 ++++++++++++++++++++++++++++++++++++++++++++++++
+ doc/apple1.sgml | 232 ++++++++++++++++++++++++++++++++++++++++++++++++
  doc/ca65.sgml   |   1 +
  doc/cc65.sgml   |   5 ++
  doc/index.sgml  |   3 +
  doc/ld65.sgml   |   1 +
- 6 files changed, 198 insertions(+), 1 deletion(-)
+ 6 files changed, 244 insertions(+), 1 deletion(-)
  create mode 100644 doc/apple1.sgml
 
 diff --git a/README.md b/README.md
@@ -30,10 +30,10 @@ index cda470b..f7868e4 100644
  | Atari                   | Atari 400/800                       |
 diff --git a/doc/apple1.sgml b/doc/apple1.sgml
 new file mode 100644
-index 0000000..9c596e9
+index 0000000..c55d3e4
 --- /dev/null
 +++ b/doc/apple1.sgml
-@@ -0,0 +1,186 @@
+@@ -0,0 +1,232 @@
 +<!doctype linuxdoc system>
 +
 +<article>
@@ -78,38 +78,63 @@ index 0000000..9c596e9
 +
 +The Woz Monitor loads programs that are typed in, or sent over a serial
 +interface, as lines of hex bytes such as <tt/0280: A2 FF 9A D8/. The
-+<tt/bin2woz/ utility in <tt>util/apple1</tt> converts a binary into that form:
++<tt/bin2woz/ utility in <tt>util/apple1</tt> converts binaries into that form:
 +
 +<tscreen><verb>
 +    cl65 -t apple1 -O hello.c -o hello.bin
-+    bin2woz -r hello.bin hello.txt
++    bin2woz -r -o hello.txt hello.bin
 +</verb></tscreen>
 +
 +The <tt/-r/ option adds the <tt/280R/ command that starts the program after
-+it is loaded. <tt/-a/ sets another load address, in hex.
++it is loaded. A file loads at &dollar;0280, or at the hex address that follows
++an <tt/@/ after its name; see the <tt/apple1-8k-e000.cfg/ configuration below.
 +
 +
 +
 +<sect>Memory layout<p>
 +
-+The default linker configuration is for the 4K machine. Programs use the RAM
-+from &dollar;0280 to &dollar;0FFF, minus the C stack. The Woz Monitor keeps
-+its input buffer at &dollar;0200 - &dollar;027F and its variables at
-+&dollar;24 - &dollar;2B.
++Programs start at &dollar;0280. The Woz Monitor keeps its input buffer at
++&dollar;0200 - &dollar;027F and its variables at &dollar;24 - &dollar;2B. There
++is a linker configuration for each of the usual RAM layouts; select one with
++<tt/-C/:
 +
-+The linker config takes the top of RAM from the symbol <tt/__HIMEM__/. For a
-+machine with more RAM from &dollar;0000 up, link with
-+<tt/-D __HIMEM__=0x2000/ for 8K, or <tt/-D __HIMEM__=0x8000/ for the 32K of a
-+Replica 1. If a program and its stack don't fit, the linker reports an
-+overflow.
++<descrip>
++  <tag><tt/apple1.cfg/ (the default)</tag>
++  4K from &dollar;0000 to &dollar;0FFF, the Apple-1 as it was sold. 128 byte
++  C stack.
++
++  <tag><tt/apple1-8k.cfg/</tag>
++  8K from &dollar;0000 to &dollar;1FFF. 128 byte C stack, as in the 4K + 4K
++  layout below, so a program that fits one 8K layout also fits the other.
++
++  <tag><tt/apple1-8k-e000.cfg/</tag>
++  8K in two banks: 4K from &dollar;0000 to &dollar;0FFF and 4K from
++  &dollar;E000 to &dollar;EFFF, the other layout the Apple-1 was sold with
++  (Apple-1 BASIC loads at &dollar;E000). The program's code goes into the upper
++  bank; its data and the 128 byte C stack stay in the lower one. The linker
++  writes two files: the one named with <tt/-o/, for &dollar;0280, and the same
++  name with <tt/.e000/ added, for &dollar;E000. Load both:
++
++<tscreen><verb>
++    cl65 -t apple1 -C apple1-8k-e000.cfg -O game.c -o game.bin
++    bin2woz -r -o game.txt game.bin game.bin.e000@E000
++</verb></tscreen>
++
++  <tag><tt/apple1-32k.cfg/</tag>
++  32K from &dollar;0000 to &dollar;7FFF, such as the Replica 1. 1K C stack.
++</descrip>
++
++In <tt/apple1.cfg/, <tt/apple1-8k.cfg/ and <tt/apple1-32k.cfg/, the top of RAM
++can also be set with <tt/-D __HIMEM__=.../, and in all of them the stack size
++with <tt/-D __STACKSIZE__=.../. If a program and its stack don't fit, the
++linker reports an overflow.
 +
 +Special locations:
 +
 +<descrip>
 +  <tag/Stack/
-+  The C runtime stack starts at the top of RAM and grows downwards. Its
-+  default size is 256 bytes; it can be changed with
-+  <tt/-D __STACKSIZE__=.../ when linking.
++  The C runtime stack starts at the top of the RAM that holds the program's
++  data and grows downwards.
 +
 +  <tag/Heap/
 +  The C heap is located at the end of the program and grows towards the C
@@ -129,16 +154,37 @@ index 0000000..9c596e9
 +Programs containing Apple-1 specific code may use the <tt/apple1.h/ header
 +file. It defines the registers of the PIA (<tt/KBD/, <tt/KBDCR/,
 +<tt/DSP/ and <tt/DSPCR/) and the codes of the RETURN, ESC and rubout keys.
++<tt/apple1_upper_charmap.h/ is described under "Character set".
++
++
++
++<sect>Character set<p>
++
++The Apple-1 display shows 24 lines of 40 characters, and only the 64 upper
++case letters, digits and punctuation characters of its character generator.
++It acts only on the carriage return (CR), which starts a new line; it ignores
++all other control codes, and it can't position the cursor or clear the screen.
++The keyboard sends only upper case letters.
++
++The compiler translates <tt/'\n'/ to CR and <tt/'\r'/ to LF, as on the CBM
++machines, so strings in memory end their lines the way the Apple-1 does and
++can be printed directly with the monitor's ECHO routine. All other characters
++are ASCII.
++
++Lower case letters stay lower case by default, because the library relies on
++them (<tt/printf()/ tells <tt/%x/ from <tt/%X/, for example); the console
++output shows them in upper case. Programs that print text through the monitor
++directly, or compare characters typed on the keyboard with character
++constants, can include <tt/apple1_upper_charmap.h/ (or, in assembly,
++<tt/apple1_upper_charmap.inc/). It turns the program's lower case letters into
++upper case, so that <tt/key == 'y'/ matches the Y key and <tt/"yes"/ is
++stored as YES. This also changes the letters of <tt/printf()/ and
++<tt/scanf()/ conversions such as <tt/%d/, which then no longer match the
++library; use it only in code that doesn't pass format strings to the library.
 +
 +
 +
 +<sect>Console I/O<p>
-+
-+The Apple-1 display shows 24 lines of 40 characters, and only the 64 upper
-+case letters, digits and punctuation characters of its character generator.
-+It acts only on the carriage return, which starts a new line; it ignores all
-+other control codes, and it can't position the cursor or clear the screen.
-+So the runtime does this:
 +
 +<itemize>
 +<item>Output goes through the Woz Monitor's ECHO routine. <tt/'\n'/ starts a
@@ -182,8 +228,8 @@ index 0000000..9c596e9
 +
 +<item>4K is little room for a C program: one that uses <tt/printf()/ and
 +      reads lines with <tt/fgets()/ takes about 3K. Prefer <tt/puts()/ and
-+      <tt/cputs()/ over <tt/printf()/ where possible, and use the
-+      <tt/__HIMEM__/ symbol when there is more RAM.
++      <tt/cputs()/ over <tt/printf()/ where possible, and use one of the
++      bigger configurations when there is more RAM.
 +</itemize>
 +
 +
