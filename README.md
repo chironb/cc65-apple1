@@ -197,6 +197,27 @@ CC65=/path/to/cc65/bin BIN2WOZ=/path/to/cc65/util/apple1/bin2woz python3 tests/r
   waits for it through the monitor's ECHO routine, as the monitor itself does.
 - **Serial loaders** other than typing the `bin2woz` text into the monitor.
 
+## Machine Tools Disclosure
+
+<table>
+<tr>
+<td width="240" valign="top"><a href="https://github.com/chironb/Machine-Generated-Disclosure-Logos"><img src="https://raw.githubusercontent.com/chironb/Machine-Generated-Disclosure-Logos/main/Machine_Logos_Level3_Machine_Assisted_150DPI.png" width="220" alt="HUMAN CRAFTED logo"></a></td>
+<td valign="top">
+
+**MACHINE ASSISTED**
+
+A balance between machine-generated and intentional human-created content.
+
+I created a working version of the cc65 patched Apple-1 compiler based off of the patch posted to the [AppleFritter website](https://www.applefritter.com/node/18427) and used it myself to compile a yet unreleased game for the Apple-1. However, I am not a compiler expert, and although my version did compile it did not work with functions like printf. I additionally added configurations so that a program could be compiled and run within fragmented memory - for example where the Apple-1 had 4KB of RAM at $0000 and then another 4KB RAM at $E000 which was a common configuration. 
+
+Recently I used Claude to take the patch, and my work, and put together a proper patch for cc65 that fully supports compiling for the Apple-1 as you would any other valid cc65 target. Therefore this work is about half the original AppleFritter patch and my work, and about half AI generated content. That's a rough estimate and I'm trying not to over represent the human involvement. I think this is accurate since the starting point for the AI was a functional compiler that didn't support all the compiler features correctly. If the starting point was simply the prompt and no code and work that humans created then I would have rating this as being "MACHINE ASSEMBLED" instead. I think this 50%/50% assessment is an overly cautious but fair evaluation. 
+
+*[What does this logo mean?](https://github.com/chironb/Machine-Generated-Disclosure-Logos)*
+
+</td>
+</tr>
+</table>
+
 ## Credits
 
 - cc65 is by Ullrich von Bassewitz and the cc65 team, under the zlib license.
